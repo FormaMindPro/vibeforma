@@ -89,6 +89,23 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 ---
 
+## Интерфейс v0.6.9 вживую
+
+<table>
+  <tr>
+    <td align="center" width="38%">
+      <img src="docs/screenshots/meeting-hud-ru.png" alt="Портретная панель Встреч VibeForma (индикаторы Я / Они, живой поиск, пауза/стоп, экспорт)" width="100%"><br>
+      <sub><strong>Портретная панель Встреч</strong> — запись <code>Я</code> / <code>Они</code>, поиск, пауза, MD/SRT/Заметки</sub>
+    </td>
+    <td align="center" width="62%">
+      <img src="docs/screenshots/annotate-editor-ru.png" alt="Редактор скриншотов и рисования VibeForma (перо, рамка, стрелка, точки, вставка CF_DIB)" width="100%"><br>
+      <sub><strong>Редактор скриншотов и рисования</strong> — перо, рамка, стрелка, точки, вставка через <code>CF_DIB</code></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## VibeForma против Hex (`anomalyco/hex`) — и альтернатив
 
 Мы с большим уважением относимся к **[Hex (`anomalyco/hex`)](https://github.com/anomalyco/hex)** от команды Anomaly (создателей **OpenCode**). Hex — быстрый и минималистичный open-source инструмент диктовки, а VibeForma разделяет его loopback-протокол OpenCode V2, поэтому оба естественно уживаются в одном рабочем процессе разработчика.

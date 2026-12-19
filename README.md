@@ -89,6 +89,23 @@ See [CHANGELOG.md](CHANGELOG.md) or [vibeforma.pro/changelog](https://vibeforma.
 
 ---
 
+## Interface at a glance (v0.6.9)
+
+<table>
+  <tr>
+    <td align="center" width="38%">
+      <img src="docs/screenshots/meeting-hud-en.png" alt="VibeForma portrait Meetings HUD (You / Them dual meters, live search, pause/stop, export pills)" width="100%"><br>
+      <sub><strong>Portrait Meetings HUD</strong> — dual <code>You</code> / <code>Them</code> capture, search, pause/resume, MD/SRT/Notes</sub>
+    </td>
+    <td align="center" width="62%">
+      <img src="docs/screenshots/annotate-editor-en.png" alt="VibeForma screenshot and drawing editor (pen, box, arrow, numbered points, CF_DIB clipboard paste)" width="100%"><br>
+      <sub><strong>Screenshot + Draw Editor</strong> — pen, box, arrow, numbered points, direct <code>CF_DIB</code> paste</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## VibeForma vs Hex (`anomalyco/hex`) — and alternatives
 
 We have huge respect for **[Hex (`anomalyco/hex`)](https://github.com/anomalyco/hex)** from Anomaly (the team behind **OpenCode**). Hex is a fast, minimal, open-source dictation tool, and VibeForma shares its OpenCode V2 loopback protocol so both fit naturally into the same developer workflow.
