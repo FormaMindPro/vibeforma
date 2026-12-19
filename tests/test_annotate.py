@@ -7,7 +7,9 @@ import sys
 import time
 from pathlib import Path
 
-from PIL import Image
+import pytest
+
+Image = pytest.importorskip("PIL.Image")
 
 APP_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "app")
 if APP_DIR not in sys.path:

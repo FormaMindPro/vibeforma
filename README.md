@@ -32,7 +32,7 @@
   <a href="https://github.com/FormaMindPro/vibeforma/issues">Issues</a>
 </p>
 
-> **VibeForma 0.6.2** adds pointer & screenshot annotation dictation with OpenCode V2 vision (`opencode-go/muse-ember-1.1`), prefers `opencode-go` for bare model IDs, and speeds up audio resampling up to 96× in pure NumPy. See [What's new](#whats-new-in-062).
+> **VibeForma 0.6.3** fixes `test_annotate.py` on minimal CI runners without Pillow; includes pointer & screenshot annotation dictation with OpenCode V2 vision (`opencode-go/muse-ember-1.1`), `opencode-go` priority, and 96× faster audio resampling. See [What's new](#whats-new-in-063).
 
 ## What is VibeForma
 
@@ -57,6 +57,10 @@ The same app transcribes audio and video files, including whole folders, on the 
 | Integrations | CLI, MCP server for AI agents, local HTTP API on `127.0.0.1`, OpenAI-compatible endpoint, job API, stdin hook |
 | Own archive | dictionary, snippets, application profiles, history (opt-in, its sound a separate opt-in, per-entry re-recognition), statistics — files next to `config.json` |
 | Price | free and open source, MIT |
+
+## What's new in 0.6.3
+
+- Fixed `tests/test_annotate.py` collection on minimal CI runners without Pillow (`pytest.importorskip`).
 
 ## What's new in 0.6.2
 

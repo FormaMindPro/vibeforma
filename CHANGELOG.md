@@ -1,3 +1,10 @@
+## 0.6.3 — 2026-12-19
+
+### Fixed
+- **Headless CI collection in `tests/test_annotate.py`.** Skip gracefully with
+  `pytest.importorskip("PIL.Image")` when Pillow is absent on the minimal
+  release test runner.
+
 ## 0.6.2 — 2026-12-19
 
 ### Added
