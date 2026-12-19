@@ -259,10 +259,25 @@ def test_generate_text_chunked_and_fallback_chain(tmp_path: Path) -> None:
             "/api/generate",
         ]
         sent_payload = next(r[2] for r in state.requests if r[0] == "POST")
-        assert sent_payload == {"prompt": "clean this", "model": "deepseek-v4.1-flash"}
+        assert sent_payload == {
+            "prompt": "clean this",
+            "model": {"providerID": "opencode-go", "id": "deepseek-v4.1-flash"},
+        }
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_parse_model_ref_with_nested_slash() -> None:
+    assert opencode_client._parse_model_ref("openrouter/meta/muse-ember-1.1") == {
+        "providerID": "openrouter",
+        "id": "meta/muse-ember-1.1",
+    }
+    assert opencode_client._parse_model_ref("opencode-go/muse-ember-1.1") == {
+        "providerID": "opencode-go",
+        "id": "muse-ember-1.1",
+    }
+    assert opencode_client._parse_model_ref("bare-id") is None
 
 
 def test_tagged_404_does_not_fallback(tmp_path: Path) -> None:

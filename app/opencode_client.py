@@ -492,6 +492,57 @@ def list_models(
     return entries
 
 
+def _parse_model_ref(raw: str) -> dict[str, str] | None:
+    """Parse ``providerID/model_id`` into OpenCode V2 ``Model.Ref``."""
+    text = raw.strip()
+    if not text:
+        return None
+    if "/" in text:
+        provider, model_id = text.split("/", 1)
+        provider = provider.strip()
+        model_id = model_id.strip()
+        if provider and model_id:
+            return {"providerID": provider, "id": model_id}
+    return None
+
+
+_PROVIDER_PREFERENCE = ("openrouter", "opencode-go", "opencode")
+
+
+def _resolve_model_ref(
+    service: OpenCodeService,
+    model_spec: str,
+    deadline: float,
+    cancel_evt: threading.Event | None,
+) -> dict[str, str] | None:
+    """Resolve a user model spec into OpenCode V2 ``{"providerID", "id"}``.
+
+    Accepts ``providerID/id`` directly (including slashes inside ``id``, e.g.
+    ``openrouter/meta/muse-ember-1.1``). A bare ``id`` is looked up in
+    ``GET /api/model``, preferring ``openrouter``, ``opencode-go``, ``opencode``.
+    """
+    text = model_spec.strip()
+    if not text:
+        return None
+    parsed = _parse_model_ref(text)
+    if parsed is not None:
+        return parsed
+    remaining = max(1.0, deadline - time.monotonic())
+    models = list_models(service, timeout_s=min(5.0, remaining), cancel_evt=cancel_evt)
+    matches = [m for m in models if m.id == text and m.provider_id]
+    if not matches:
+        return None
+    matches.sort(
+        key=lambda m: (
+            _PROVIDER_PREFERENCE.index(m.provider_id)
+            if m.provider_id in _PROVIDER_PREFERENCE
+            else len(_PROVIDER_PREFERENCE)
+        )
+    )
+    chosen = matches[0]
+    return {"providerID": chosen.provider_id, "id": chosen.id}
+
+
 def generate_text(
     service: OpenCodeService,
     prompt: str,
@@ -505,7 +556,10 @@ def generate_text(
     payload: dict[str, Any] = {"prompt": prompt}
     selected = model_id.strip()
     if selected:
-        payload["model"] = selected
+        model_ref = _resolve_model_ref(service, selected, deadline, cancel_evt)
+        if model_ref is None:
+            raise OpenCodeError(f"OpenCode model not found: {selected}")
+        payload["model"] = model_ref
 
     last_error = OpenCodeError("OpenCode generation failed")
     for route in GENERATE_ROUTES:
