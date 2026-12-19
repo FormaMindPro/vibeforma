@@ -62,6 +62,9 @@ class Tray:
                     lambda item: service.tr("tray.show_panel"),
                     lambda *a: service.request_panel()),
                 pystray.MenuItem(
+                    lambda item: service.tr("tray.annotate_dictation"),
+                    lambda *a: service.start_annotated_dictation()),
+                pystray.MenuItem(
                     lambda item: service.tr("tray.transcribe_file"),
                     lambda *a: service.transcribe_file_dialog()),
                 pystray.MenuItem(

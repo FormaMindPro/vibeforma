@@ -9,6 +9,7 @@
   "states.updating_time": "Updating… {t}",
   "tray.settings": "Settings…",
   "tray.show_panel": "Show panel",
+  "tray.annotate_dictation": "Dictate with screenshot...",
   "tray.onboarding": "Setup wizard…",
   "tray.diagnostics": "Diagnostics…",
   "tray.release_notes": "What's new in {ver}…",
@@ -87,6 +88,7 @@
   "notify.lang_unsupported": "{engine} understands ru and en only; the language is unchanged",
   "notify.device_next": "The device applies to the next recording",
   "notify.saved": "Settings saved",
+  "notify.annotate_failed": "Screenshot capture failed: {error}",
   "notify.http_api_failed": "The local API did not start: no free loopback port (preferred {port})",
   "notify.hotkey_failed": "The new hotkey did not start — the previous one stays: {combo}",
   "notify.ready": "Ready to dictate: {hotkey}",
@@ -629,6 +631,11 @@
   "settings.opencode_vocab": "Include dictionary and hotwords in prompt",
   "settings.opencode_prompt": "Custom instruction (empty = built-in)",
   "settings.check_opencode": "Check OpenCode",
+  "settings.g_annotate": "Dictation with pointer & screenshot",
+  "settings.note_annotate": "Captures the screen, lets you mark a box or numbered points, records voice, and optionally adds a brief visual description using your OpenCode model (e.g. opencode-go/muse-ember-1.1).",
+  "settings.annotate_hotkey": "Hotkey (empty = tray only)",
+  "settings.annotate_vision": "Describe screenshot via OpenCode",
+  "settings.annotate_dir": "Shots folder (empty = default)",
   "settings.opencode_ok": "Connected: OpenCode {version} — default: {model}",
   "settings.opencode_not_running": "OpenCode V2 is not running."
 }

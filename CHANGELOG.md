@@ -1,3 +1,28 @@
+## 0.6.2 — 2026-12-19
+
+### Added
+- **Pointer & screenshot annotation dictation.** New `app/annotate.py` captures
+  a screen region or numbered pointer markers onto a PNG (using Pillow), saves
+  it locally with bounded retention, and builds a paste-ready prompt with
+  window/process context and pixel coordinates. Wired into the tray menu
+  (`Dictate with screenshot...`), optional global hotkey (`annotate_hotkey`),
+  and Connection settings tab.
+- **OpenCode V2 vision analysis.** `app/opencode_client.py` adds
+  `analyze_image()` and `describe_annotated_dictation()` using the session API
+  (`POST /api/session` with `Model.Ref`, `POST /api/session/{id}/prompt` with
+  `files[0].uri`, polled completion, and guaranteed `DELETE /api/session/{id}`),
+  so multimodal models such as `opencode-go/muse-ember-1.1` briefly describe the
+  highlighted region.
+
+### Changed
+- **96× faster audio resampling (`app/audio.py`).** Replaced the dense `float64`
+  `np.sinc()` matrix per call with a cached `float32` FIR kernel for exact
+  integer ratios (`48→16 kHz`: `1.73 ms` → `0.018 ms` per 32 ms frame;
+  `2.93 s` → `56 ms` per 30 s batch) and a chunked polyphase table for general
+  rates (`44.1→16 kHz`: `2.34 s` → `203 ms`).
+- **OpenCode Go provider priority.** Bare model IDs resolved via `/api/model`
+  now prefer `opencode-go` ahead of `openrouter` and `opencode`.
+
 ## 0.6.1 — 2026-12-19
 
 ### Fixed

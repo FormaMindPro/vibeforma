@@ -87,6 +87,38 @@ def _limit_number(cfg, key, default):
         return float(default)
 
 
+_RESAMPLER_BANK_CACHE = {}
+
+
+def _build_resampler_tables(src_rate, dst_rate, taps, beta, phases=512):
+    """Build or retrieve cached FIR kernel / polyphase bank (float32)."""
+    key = (float(src_rate), float(dst_rate), int(taps), float(beta))
+    cached = _RESAMPLER_BANK_CACHE.get(key)
+    if cached is not None:
+        return cached
+    half = taps // 2
+    step = src_rate / dst_rate
+    cutoff = min(1.0, dst_rate / src_rate) * 0.94
+    window = np.kaiser(taps, beta)
+    idx = np.arange(taps, dtype=np.float64)
+    step_int = int(round(step))
+    if abs(step - step_int) < 1e-9 and step_int >= 1:
+        frac0 = half - idx
+        w = cutoff * np.sinc(cutoff * frac0) * window
+        kernel = np.ascontiguousarray(w / w.sum(), dtype=np.float32)
+        tables = (step_int, kernel, None, 0)
+    else:
+        fb = np.linspace(0.0, 1.0, phases + 1, dtype=np.float64)[:, None]
+        delta = (half - idx[None, :]) + fb
+        w = cutoff * np.sinc(cutoff * delta) * window[None, :]
+        w /= w.sum(axis=1, keepdims=True)
+        bank = np.ascontiguousarray(w, dtype=np.float32)
+        tables = (0, None, bank, int(phases))
+    if len(_RESAMPLER_BANK_CACHE) < 16:
+        _RESAMPLER_BANK_CACHE[key] = tables
+    return tables
+
+
 class Resampler:
     """Stateful band-limited resampler (windowed sinc), numpy only.
 
@@ -95,6 +127,10 @@ class Resampler:
     frequencies land in the speech band: heard as a lisp, read by the model
     as wrong words. Capturing at the native rate and filtering here keeps the
     band clean.
+
+    Uses a cached float32 FIR kernel for exact integer ratios (such as
+    48 kHz -> 16 kHz, step 3) and a cached polyphase table with linear phase
+    interpolation for general ratios (such as 44.1 kHz -> 16 kHz).
     """
 
     def __init__(self, src_rate, dst_rate=SAMPLE_RATE, taps=127, beta=10.0):
@@ -121,6 +157,13 @@ class Resampler:
         self.buf = np.zeros(self.half, dtype=np.float32)
         self.pos = float(self.half)
         self._idx = np.arange(taps)
+        (
+            self._int_step,
+            self._kernel,
+            self._bank,
+            self._phases,
+        ) = _build_resampler_tables(self.src_rate, self.dst_rate, taps, beta)
+        self._int_pos = self.half
 
     def process(self, x):
         x = np.asarray(x, dtype=np.float32).reshape(-1)
@@ -129,21 +172,61 @@ class Resampler:
         self.buf = np.concatenate((self.buf, x))
         n = self.buf.size
         limit = n - 1 - self.half
+        if self._int_step:
+            if self._int_pos > limit:
+                return np.zeros(0, dtype=np.float32)
+            count = (limit - self._int_pos) // self._int_step + 1
+            start_win = self._int_pos - self.half
+            end_win = start_win + (count - 1) * self._int_step + self.taps
+            view = np.lib.stride_tricks.sliding_window_view(
+                self.buf[start_win:end_win], self.taps
+            )
+            out = np.ascontiguousarray(view[::self._int_step]) @ self._kernel
+            self._int_pos += count * self._int_step
+            self.pos = float(self._int_pos)
+            keep = max(0, self._int_pos - self.half - 1)
+            if keep > 0:
+                self.buf = np.ascontiguousarray(self.buf[keep:])
+                self._int_pos -= keep
+                self.pos = float(self._int_pos)
+            return out.astype(np.float32, copy=False)
+
         count = int(max(0, np.floor((limit - self.pos) / self.step) + 1))
         if count <= 0:
             return np.zeros(0, dtype=np.float32)
-        p = self.pos + self.step * np.arange(count)
-        base = np.floor(p).astype(np.int64)
-        idx = base[:, None] - self.half + self._idx[None, :]
-        frac = p[:, None] - idx
-        weights = self.cutoff * np.sinc(self.cutoff * frac) * self.window[None, :]
-        out = (self.buf[idx] * weights).sum(axis=1) / weights.sum(axis=1)
-        self.pos = p[-1] + self.step
-        keep = max(0, int(np.floor(self.pos)) - self.half - 1)
+        chunks = []
+        chunk_sz = 8192
+        pos0 = self.pos
+        step = self.step
+        half = self.half
+        taps = self.taps
+        phases = self._phases
+        bank = self._bank
+        buf = self.buf
+        for c0 in range(0, count, chunk_sz):
+            c1 = min(count, c0 + chunk_sz)
+            p = pos0 + step * np.arange(c0, c1, dtype=np.float64)
+            base = np.floor(p).astype(np.int64)
+            frac = p - base
+            fp = frac * phases
+            pi = np.floor(fp).astype(np.int64)
+            alpha = (fp - pi).astype(np.float32)
+            b_min = int(base[0] - half)
+            b_max = int(base[-1] - half + taps)
+            sub = np.lib.stride_tricks.sliding_window_view(
+                buf[b_min:b_max], taps
+            )
+            rows = sub[base - half - b_min]
+            y0 = np.einsum("ij,ij->i", rows, bank[pi])
+            y1 = np.einsum("ij,ij->i", rows, bank[pi + 1])
+            chunks.append(y0 + alpha * (y1 - y0))
+        out = chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
+        self.pos = pos0 + count * step
+        keep = max(0, int(np.floor(self.pos)) - half - 1)
         if keep > 0:
-            self.buf = self.buf[keep:]
+            self.buf = np.ascontiguousarray(self.buf[keep:])
             self.pos -= keep
-        return out.astype(np.float32)
+        return out.astype(np.float32, copy=False)
 
 
 def resample_16k(audio, rate):

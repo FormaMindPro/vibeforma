@@ -87,6 +87,24 @@ def test_resampler_rejects_aliasing():
     assert alias_amplitude / _rms(source[400:-400]) <= 0.02
 
 
+def test_resampler_streaming_matches_batch_and_non_integer_rates():
+    audio = pytest.importorskip("audio")
+    for rate, chunk in ((48000, 1536), (44100, 1024), (8000, 256)):
+        source = (
+            0.5 * _tone(1000, seconds=0.4, rate=rate)
+            + 0.3 * _tone(3500, seconds=0.4, rate=rate)
+        )
+        batch = audio.Resampler(rate).process(source)
+        stream = audio.Resampler(rate)
+        pieces = [
+            stream.process(source[i:i + chunk])
+            for i in range(0, source.size, chunk)
+        ]
+        joined = np.concatenate(pieces)
+        assert joined.shape == batch.shape
+        assert np.allclose(joined, batch, atol=1e-5)
+
+
 def _pcm_wav(frames, rate, channels=1, sampwidth=2):
     """PCM WAV bytes, written with a chosen header rate."""
     import io

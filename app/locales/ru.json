@@ -9,6 +9,7 @@
   "states.updating_time": "Обновление… {t}",
   "tray.settings": "Настройки…",
   "tray.show_panel": "Показать панель",
+  "tray.annotate_dictation": "Диктовка со скриншотом...",
   "tray.onboarding": "Помощник настройки…",
   "tray.diagnostics": "Диагностика…",
   "tray.release_notes": "Что нового в {ver}…",
@@ -87,6 +88,7 @@
   "notify.lang_unsupported": "{engine} понимает только ru и en; язык не изменён",
   "notify.device_next": "Устройство применится к следующей записи",
   "notify.saved": "Настройки сохранены",
+  "notify.annotate_failed": "Не удалось снять скриншот: {error}",
   "notify.http_api_failed": "Локальный API не запустился: свободный loopback-порт не найден (предпочтительный {port})",
   "notify.hotkey_failed": "Новая горячая клавиша не запустилась — прежняя осталась: {combo}",
   "notify.ready": "Готов к диктовке: {hotkey}",
@@ -629,6 +631,11 @@
   "settings.opencode_vocab": "Передавать словарь и hotwords в промпт",
   "settings.opencode_prompt": "Своя инструкция (пусто = встроенная)",
   "settings.check_opencode": "Проверить OpenCode",
+  "settings.g_annotate": "Диктовка с указкой и скриншотом",
+  "settings.note_annotate": "Снимает экран, даёт отметить рамку или точки, записывает голос и при желании добавляет короткое описание снимка через модель OpenCode (например opencode-go/muse-ember-1.1).",
+  "settings.annotate_hotkey": "Горячая клавиша (пусто = только трей)",
+  "settings.annotate_vision": "Описывать скриншот через OpenCode",
+  "settings.annotate_dir": "Папка снимков (пусто = по умолчанию)",
   "settings.opencode_ok": "Подключено: OpenCode {version} — по умолчанию: {model}",
   "settings.opencode_not_running": "OpenCode V2 не запущен."
 }

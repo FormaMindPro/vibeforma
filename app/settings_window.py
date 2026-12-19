@@ -2790,6 +2790,22 @@ class SettingsWindow:
             anchor="w", justify="left", wraplength=self._px(540))
         self._full(f, self.opencode_status)
 
+        # -- Pointer & screenshot annotation dictation -----------------------
+        self._head(f, self.tr("settings.g_annotate"))
+        self._note(f, self.tr("settings.note_annotate"))
+        self.v_annotate_hotkey = tk.StringVar(
+            value=str(c.get("annotate_hotkey") or ""))
+        self.v_annotate_vision = tk.BooleanVar(
+            value=bool(c.get("annotate_use_opencode_vision", True)))
+        self.v_annotate_dir = tk.StringVar(
+            value=str(c.get("annotate_dir") or ""))
+        self._row(f, self.tr("settings.annotate_hotkey"),
+                  make_entry(self.v_annotate_hotkey))
+        self._bind(f, self.v_annotate_vision,
+                   self.tr("settings.annotate_vision"))
+        self._row(f, self.tr("settings.annotate_dir"),
+                  make_entry(self.v_annotate_dir))
+
     def _use_voicestudio_preset(self):
         self.v_ext_asr_url.set(external_asr.DEFAULT_VOICESTUDIO_URL)
         self.ext_asr_status.configure(text="", fg=DIM)
@@ -3143,6 +3159,9 @@ class SettingsWindow:
         self.v_opencode_timeout.set(d["opencode_timeout_s"])
         self.v_opencode_vocab.set(d["opencode_send_vocabulary"])
         self.v_opencode_prompt.set(d["opencode_prompt"])
+        self.v_annotate_hotkey.set(d["annotate_hotkey"])
+        self.v_annotate_vision.set(d["annotate_use_opencode_vision"])
+        self.v_annotate_dir.set(d["annotate_dir"])
         self.v_upd.set(d["update_check"])
         self.v_upd_auto.set(d["auto_update"] == "auto")
         self.v_upd_h.set(d["update_interval_h"])
@@ -4007,6 +4026,10 @@ class SettingsWindow:
             c["opencode_timeout_s"] = max(1, min(30, oc_timeout))
             c["opencode_send_vocabulary"] = bool(self.v_opencode_vocab.get())
             c["opencode_prompt"] = self.v_opencode_prompt.get().strip()
+        if hasattr(self, "v_annotate_hotkey"):
+            c["annotate_hotkey"] = self.v_annotate_hotkey.get().strip()
+            c["annotate_use_opencode_vision"] = bool(self.v_annotate_vision.get())
+            c["annotate_dir"] = self.v_annotate_dir.get().strip()
         c["hook_command"] = self.v_hook.get().strip()
         c["hook_timeout_s"] = int(self.v_hook_timeout.get())
         c["update_check"] = bool(self.v_upd.get())

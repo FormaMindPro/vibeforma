@@ -33,11 +33,20 @@ from typing import Any
 
 MAX_REGISTRATION_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
 DEFAULT_TIMEOUT_S = 8.0
+DEFAULT_VISION_TIMEOUT_S = 20.0
+DEFAULT_VISION_POLL_S = 0.4
 MIN_TIMEOUT_S = 1.0
 MAX_TIMEOUT_S = 30.0
 DEFAULT_DISCOVER_TIMEOUT_S = 2.0
 RETRY_WAIT_S = 0.25
+
+DEFAULT_VISION_PROMPT = (
+    "Describe the highlighted region or pointer area in this screenshot briefly "
+    "(1-2 sentences, plain text, no markdown headings). "
+    "Use the same language as the user dictation."
+)
 
 GENERATE_ROUTES = (
     "/api/experimental/generate/text",
@@ -506,7 +515,7 @@ def _parse_model_ref(raw: str) -> dict[str, str] | None:
     return None
 
 
-_PROVIDER_PREFERENCE = ("openrouter", "opencode-go", "opencode")
+_PROVIDER_PREFERENCE = ("opencode-go", "openrouter", "opencode")
 
 
 def _resolve_model_ref(
@@ -519,7 +528,7 @@ def _resolve_model_ref(
 
     Accepts ``providerID/id`` directly (including slashes inside ``id``, e.g.
     ``openrouter/meta/muse-ember-1.1``). A bare ``id`` is looked up in
-    ``GET /api/model``, preferring ``openrouter``, ``opencode-go``, ``opencode``.
+    ``GET /api/model``, preferring ``opencode-go``, ``openrouter``, ``opencode``.
     """
     text = model_spec.strip()
     if not text:
@@ -712,3 +721,221 @@ def rewrite_dictation(
             log.warning("OpenCode rewrite returned empty text; keeping original")
         return text, False
     return cleaned, cleaned != text
+
+
+def _extract_assistant_text(parsed: Any) -> str | None:
+    """Return text from the latest completed assistant message in a session."""
+    items: Any = parsed.get("data") if isinstance(parsed, dict) else parsed
+    if not isinstance(items, list):
+        return None
+    for msg in reversed(items):
+        if not isinstance(msg, dict) or msg.get("type") != "assistant":
+            continue
+        timing = msg.get("time")
+        if not isinstance(timing, dict) or not timing.get("completed"):
+            continue
+        content = msg.get("content")
+        if not isinstance(content, list):
+            continue
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                val = block.get("text")
+                if isinstance(val, str) and val.strip():
+                    parts.append(val.strip())
+        if parts:
+            return "\n".join(parts)
+    return None
+
+
+def _delete_session_quiet(service: OpenCodeService, session_id: str) -> None:
+    if not session_id:
+        return
+    with contextlib.suppress(OpenCodeError, TimeoutError, OSError):
+        _http_json(
+            service,
+            "DELETE",
+            f"/api/session/{urllib.parse.quote(session_id, safe='')}",
+            deadline=time.monotonic() + 3.0,
+        )
+
+
+def analyze_image(
+    service: OpenCodeService,
+    image_bytes: bytes,
+    prompt: str,
+    *,
+    mime: str = "image/png",
+    filename: str = "capture.png",
+    model_id: str = "",
+    timeout_s: float = DEFAULT_VISION_TIMEOUT_S,
+    poll_s: float = DEFAULT_VISION_POLL_S,
+    cancel_evt: threading.Event | None = None,
+) -> str:
+    """Analyze an image through OpenCode V2's session API and delete the session.
+
+    Uses ``POST /api/session`` (pinning ``model`` as ``Model.Ref`` when set),
+    ``POST /api/session/{id}/prompt`` with ``files[0].uri`` data URL, and polls
+    ``GET /api/session/{id}/message`` until the assistant completes.
+    """
+    if not image_bytes:
+        raise OpenCodeError("OpenCode vision image is empty")
+    if len(image_bytes) > MAX_IMAGE_BYTES:
+        raise OpenCodeError(
+            f"OpenCode vision image exceeds {MAX_IMAGE_BYTES} bytes"
+        )
+    deadline = time.monotonic() + _clamp_timeout(timeout_s, DEFAULT_VISION_TIMEOUT_S)
+    session_payload: dict[str, Any] = {"title": "VibeForma Annotate"}
+    selected = model_id.strip()
+    if selected:
+        model_ref = _resolve_model_ref(service, selected, deadline, cancel_evt)
+        if model_ref is None:
+            raise OpenCodeError(f"OpenCode model not found: {selected}")
+        session_payload["model"] = model_ref
+
+    status, parsed, raw_text = _http_json(
+        service,
+        "POST",
+        "/api/session",
+        payload=session_payload,
+        deadline=deadline,
+        cancel_evt=cancel_evt,
+    )
+    if status not in (200, 201):
+        msg = _extract_error_message(parsed, raw_text)
+        raise OpenCodeError(f"OpenCode /api/session failed ({status}): {msg}", status=status)
+    data_obj = parsed.get("data") if isinstance(parsed, dict) else None
+    if not isinstance(data_obj, dict):
+        data_obj = parsed if isinstance(parsed, dict) else None
+    raw_sid = data_obj.get("id") if isinstance(data_obj, dict) else None
+    session_id = raw_sid.strip() if isinstance(raw_sid, str) else ""
+    if not session_id:
+        raise OpenCodeError("OpenCode /api/session response missing id", status=status)
+
+    quoted_sid = urllib.parse.quote(session_id, safe="")
+    try:
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        data_url = f"data:{mime};base64,{b64}"
+        prompt_payload: dict[str, Any] = {
+            "text": prompt,
+            "files": [{"uri": data_url, "mime": mime, "name": filename}],
+        }
+        status, parsed, raw_text = _http_json(
+            service,
+            "POST",
+            f"/api/session/{quoted_sid}/prompt",
+            payload=prompt_payload,
+            deadline=deadline,
+            cancel_evt=cancel_evt,
+        )
+        if status not in (200, 201, 202):
+            msg = _extract_error_message(parsed, raw_text)
+            raise OpenCodeError(
+                f"OpenCode session prompt failed ({status}): {msg}", status=status
+            )
+
+        wait_step = max(0.05, min(float(poll_s), 2.0))
+        while True:
+            _sleep_cancelable(wait_step, deadline, cancel_evt)
+            status, parsed, raw_text = _http_json(
+                service,
+                "GET",
+                f"/api/session/{quoted_sid}/message",
+                deadline=deadline,
+                cancel_evt=cancel_evt,
+            )
+            if status != 200:
+                msg = _extract_error_message(parsed, raw_text)
+                raise OpenCodeError(
+                    f"OpenCode session messages failed ({status}): {msg}", status=status
+                )
+            text = _extract_assistant_text(parsed)
+            if text is not None:
+                return text
+    finally:
+        _delete_session_quiet(service, session_id)
+
+
+def build_vision_prompt(
+    dictation_text: str = "",
+    *,
+    instruction: str = "",
+    window_title: str = "",
+    box: tuple[int, int, int, int] | None = None,
+) -> str:
+    """Build the prompt sent alongside an annotated screenshot."""
+    parts = [instruction.strip() or DEFAULT_VISION_PROMPT]
+    win = window_title.strip()
+    if win:
+        parts.append(f'Active window: "{win}".')
+    if box is not None:
+        left, top, right, bottom = box
+        parts.append(
+            f"Highlighted region pixels: ({left},{top})-({right},{bottom})."
+        )
+    text = dictation_text.strip()
+    if text:
+        parts.append("User dictation:\n" + text)
+    return "\n\n".join(parts)
+
+
+def describe_annotated_dictation(
+    image_bytes: bytes,
+    dictation_text: str,
+    cfg: dict[str, Any],
+    *,
+    window_title: str = "",
+    box: tuple[int, int, int, int] | None = None,
+    instruction: str = "",
+    cancel_evt: threading.Event | None = None,
+    log: Any = None,
+) -> tuple[str, bool]:
+    """Briefly describe an annotated screenshot via OpenCode V2 (fail-open).
+
+    Returns ``(summary, ok)``. Always returns ``("", False)`` when disabled,
+    OpenCode is not running, cancelled, timed out, or on API error.
+    """
+    if not image_bytes:
+        return "", False
+    if not cfg.get("annotate_use_opencode_vision", True):
+        return "", False
+    if cancel_evt is not None and cancel_evt.is_set():
+        return "", False
+    timeout_s = _clamp_timeout(cfg.get("opencode_vision_timeout_s", DEFAULT_VISION_TIMEOUT_S),
+                               DEFAULT_VISION_TIMEOUT_S)
+    state_dir = str(cfg.get("opencode_state_dir") or "").strip()
+    model_id = str(cfg.get("opencode_model") or "").strip()
+    try:
+        service = discover_service(
+            state_dir=state_dir,
+            timeout_s=min(DEFAULT_DISCOVER_TIMEOUT_S, timeout_s),
+            cancel_evt=cancel_evt,
+        )
+        if service is None:
+            if log is not None:
+                log.info("OpenCode vision skipped: service is not running")
+            return "", False
+        prompt = build_vision_prompt(
+            dictation_text,
+            instruction=instruction,
+            window_title=window_title,
+            box=box,
+        )
+        summary = analyze_image(
+            service,
+            image_bytes,
+            prompt,
+            model_id=model_id,
+            timeout_s=timeout_s,
+            cancel_evt=cancel_evt,
+        )
+    except OpenCodeCancelled:
+        if log is not None:
+            log.info("OpenCode vision cancelled")
+        return "", False
+    except (OpenCodeError, TimeoutError) as exc:
+        if log is not None:
+            log.warning("OpenCode vision failed: %s", exc)
+        return "", False
+    cleaned = summary.strip()
+    return (cleaned, True) if cleaned else ("", False)

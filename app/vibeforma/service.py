@@ -357,6 +357,9 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         self.status_file = status_file
         self.tray = None
         self.hotkey = None
+        self.annotate_hotkey: Any = None
+        self._pending_annotate: tuple[Any, bytes] | None = None
+        self._annotate_busy = False
         self.cancel_watcher = None
         self.hud_launcher: Any = None
         self.asr = None
@@ -501,6 +504,9 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
     def attach_hotkey(self, hotkey: Any) -> None:
         self.hotkey = hotkey
 
+    def attach_annotate_hotkey(self, hotkey: Any) -> None:
+        self.annotate_hotkey = hotkey
+
     def attach_cancel_watcher(self, watcher: Any) -> None:
         self.cancel_watcher = watcher
 
@@ -618,6 +624,63 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         if self.state != STATE_RECORDING:
             return
         self.stop_recording("hold")
+
+    # -- annotated screenshot dictation ----------------------------------
+    def start_annotated_dictation(self) -> None:
+        """Capture a screen region or pointer points, then start voice dictation."""
+        if self.state == STATE_RECORDING:
+            self.stop_recording("manual")
+            return
+        if self.state != STATE_IDLE or self._annotate_busy:
+            self.log.info("Annotate dictation ignored: state=%s busy=%s",
+                          self.state, self._annotate_busy)
+            return
+        self._annotate_busy = True
+
+        def _worker() -> None:
+            try:
+                import annotate as annotate_mod
+                import insert as insert_mod
+
+                target_hwnd = insert_mod.get_foreground_hwnd()
+                window_title = str(insert_mod.window_title(target_hwnd) or "")
+                process_name = str(insert_mod.window_process_name(target_hwnd) or "")
+                shot = annotate_mod.capture_screen()
+                picked = annotate_mod.run_interactive_overlay(shot)
+                if picked is None:
+                    self.log.info("Annotate overlay cancelled")
+                    return
+                shots_dir = str(self.cfg.get("annotate_dir") or "").strip()
+                if not shots_dir:
+                    shots_dir = annotate_mod.default_shots_dir(
+                        os.path.dirname(self.log_path()) or "."
+                    )
+                max_files = int(self.cfg.get("annotate_max_files", 50) or 50)
+                capture, png_bytes = annotate_mod.build_capture(
+                    picked["image"],
+                    shots_dir,
+                    box=picked.get("box"),
+                    points=picked.get("points") or (),
+                    window_title=window_title,
+                    process_name=process_name,
+                    max_files=max_files,
+                )
+                self._pending_annotate = (capture, png_bytes)
+                self._panel_mode = False
+                self.start_recording()
+                if target_hwnd:
+                    self._target_hwnd = target_hwnd
+                if window_title:
+                    self._target_title = window_title
+            except Exception as exc:
+                self._pending_annotate = None
+                self.log.exception("Annotate dictation failed: %s", exc)
+                if self.tray:
+                    self.tray.notify(self.tr("notify.annotate_failed", error=str(exc)))
+            finally:
+                self._annotate_busy = False
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     # -- panel dictation -------------------------------------------------
     def on_panel_mic(self) -> None:
@@ -1374,6 +1437,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         """Drop a cancelled recognition: no insertion, history or draft."""
         self._cancel_evt.clear()
         self._panel_mode = False
+        self._pending_annotate = None
         if self._test_mode:
             # Esc cancels a mic test the same way: the test ends here, the
             # flag never outlives the dropped take (F24).
@@ -1619,6 +1683,30 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                 if self._cancel_evt.is_set():
                     self._discard_cancelled()
                     return
+            pending_annotate = getattr(self, "_pending_annotate", None)
+            if pending_annotate is not None:
+                self._pending_annotate = None
+                import annotate as annotate_mod
+                capture, png_bytes = pending_annotate
+                vision_summary = ""
+                if self.cfg.get("annotate_use_opencode_vision", True):
+                    vision_summary, vis_ok = opencode_client.describe_annotated_dictation(
+                        png_bytes,
+                        text,
+                        self.cfg,
+                        window_title=capture.window_title,
+                        box=capture.box,
+                        cancel_evt=self._cancel_evt,
+                        log=self.log,
+                    )
+                    if vis_ok:
+                        self.log.info("OpenCode vision: applied")
+                if self._cancel_evt.is_set():
+                    self._discard_cancelled()
+                    return
+                text = annotate_mod.format_annotated_prompt(
+                    text, capture, vision_summary=vision_summary
+                )
             if not text:
                 # The cleanup dropped the whole phrase (fillers only):
                 # nothing reaches the field, and the person hears about it.
@@ -3238,6 +3326,12 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                 self.hotkey.stop()
             except Exception as e:  # noqa: BLE001 - listener teardown raises engine-specific errors
                 self.log.debug("Hotkey stop: %s", e)
+        ann_hk = getattr(self, "annotate_hotkey", None)
+        if ann_hk:
+            try:
+                ann_hk.stop()
+            except Exception as e:  # noqa: BLE001 - listener teardown raises engine-specific errors
+                self.log.debug("Annotate hotkey stop: %s", e)
         if self.cancel_watcher:
             try:
                 self.cancel_watcher.stop()

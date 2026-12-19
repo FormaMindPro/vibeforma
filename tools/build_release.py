@@ -45,6 +45,7 @@ SKIP_SUFFIX = (".pyc", ".pyo", ".tmp")
 # shipped, never fail the build, and are reported by name when the
 # builder sees them in a development tree.
 APP_FILES = (
+    "app/annotate.py",
     "app/asr.py",
     "app/asr_gigaam.py",
     "app/audio.py",

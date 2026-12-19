@@ -31,6 +31,8 @@ class _MockOpenCodeState:
         self.version = version
         self.requests: list[tuple[str, str, dict[str, Any] | None]] = []
         self.generate_handlers: dict[str, list[tuple[int, Any, bool]]] = {}
+        self.session_messages: list[dict[str, Any]] = []
+        self.session_get_calls = 0
         self.chunked_generate = False
         self.delay_s = 0.0
         self.models: list[dict[str, Any]] = [
@@ -113,6 +115,22 @@ def _make_server(state: _MockOpenCodeState) -> tuple[ThreadingHTTPServer, int]:
                 self._send_json(200, {"data": state.default_model, "location": "test"})
             elif self.path == "/api/model":
                 self._send_json(200, {"data": state.models, "location": "test"})
+            elif self.path.startswith("/api/session/") and self.path.endswith("/message"):
+                state.session_get_calls += 1
+                if state.session_get_calls == 1 and not state.session_messages:
+                    self._send_json(200, {"data": []})
+                else:
+                    self._send_json(200, {"data": state.session_messages})
+            else:
+                self._send_json(404, None)
+
+        def do_DELETE(self) -> None:
+            if not self._authorized():
+                self._send_json(401, {"error": "unauthorized"})
+                return
+            state.requests.append(("DELETE", self.path, None))
+            if self.path.startswith("/api/session/"):
+                self._send_json(204, None)
             else:
                 self._send_json(404, None)
 
@@ -137,6 +155,18 @@ def _make_server(state: _MockOpenCodeState) -> tuple[ThreadingHTTPServer, int]:
                     {"data": {"text": "Cleaned output."}},
                     chunked=state.chunked_generate,
                 )
+            elif self.path == "/api/session":
+                self._send_json(200, {"data": {"id": "ses_test_1"}})
+            elif self.path == "/api/session/ses_test_1/prompt":
+                state.session_messages = [
+                    {
+                        "id": "msg_1",
+                        "type": "assistant",
+                        "time": {"completed": 1700000001000},
+                        "content": [{"type": "text", "text": "Red button on left."}],
+                    }
+                ]
+                self._send_json(200, {"data": {"id": "msg_user_1"}})
             else:
                 self._send_json(404, None)
 
@@ -415,3 +445,93 @@ def test_parse_loopback_url_rejects_invalid() -> None:
     assert opencode_client._parse_loopback_url("http://example.com:4096") is None
     assert opencode_client._parse_loopback_url("http://user:pw@127.0.0.1:4096") is None
     assert opencode_client._parse_loopback_url("http://127.0.0.1") is None
+
+
+def test_provider_preference_puts_opencode_go_first(tmp_path: Path) -> None:
+    state = _MockOpenCodeState()
+    state.models = [
+        {
+            "id": "muse-ember-1.1",
+            "modelID": "muse-ember-1.1",
+            "providerID": "openrouter",
+            "name": "Muse Ember 1.1",
+            "type": "chat",
+            "enabled": True,
+            "status": "active",
+        },
+        {
+            "id": "muse-ember-1.1",
+            "modelID": "muse-ember-1.1",
+            "providerID": "opencode-go",
+            "name": "Muse Ember 1.1",
+            "type": "chat",
+            "enabled": True,
+            "status": "active",
+        },
+    ]
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state)
+        svc = opencode_client.discover_service(str(tmp_path))
+        assert svc is not None
+        out = opencode_client.generate_text(svc, "hello", model_id="muse-ember-1.1")
+        assert out == "Cleaned output."
+        sent = next(r[2] for r in state.requests if r[0] == "POST")
+        assert sent is not None
+        assert sent["model"] == {"providerID": "opencode-go", "id": "muse-ember-1.1"}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_analyze_image_session_lifecycle_and_cleanup(tmp_path: Path) -> None:
+    state = _MockOpenCodeState()
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state)
+        cfg = {
+            "opencode_state_dir": str(tmp_path),
+            "opencode_model": "opencode-go/muse-ember-1.1",
+            "annotate_use_opencode_vision": True,
+        }
+        summary, ok = opencode_client.describe_annotated_dictation(
+            b"\x89PNG\r\n\x1a\nfake",
+            "make this wider",
+            cfg,
+            window_title="Settings",
+            box=(10, 20, 80, 50),
+        )
+        assert ok is True
+        assert summary == "Red button on left."
+
+        methods_paths = [(m, p) for m, p, _ in state.requests]
+        assert ("POST", "/api/session") in methods_paths
+        assert ("POST", "/api/session/ses_test_1/prompt") in methods_paths
+        assert ("GET", "/api/session/ses_test_1/message") in methods_paths
+        assert ("DELETE", "/api/session/ses_test_1") in methods_paths
+
+        create_payload = next(
+            pl for m, p, pl in state.requests if m == "POST" and p == "/api/session"
+        )
+        assert create_payload is not None
+        assert create_payload["model"] == {
+            "providerID": "opencode-go",
+            "id": "muse-ember-1.1",
+        }
+        prompt_payload = next(
+            pl
+            for m, p, pl in state.requests
+            if m == "POST" and p == "/api/session/ses_test_1/prompt"
+        )
+        assert prompt_payload is not None
+        assert prompt_payload["files"][0]["uri"].startswith("data:image/png;base64,")
+
+        # Fail open when vision disabled.
+        assert opencode_client.describe_annotated_dictation(
+            b"\x89PNG\r\n\x1a\nfake",
+            "ignored",
+            {**cfg, "annotate_use_opencode_vision": False},
+        ) == ("", False)
+    finally:
+        server.shutdown()
+        server.server_close()

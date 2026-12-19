@@ -562,6 +562,21 @@ def build_hotkey(cfg: dict[str, Any], svc: Service, log: Any) -> Any:
         svc.on_hotkey, svc.on_hotkey_press, svc.on_hotkey_release, log)
 
 
+def build_annotate_hotkey(cfg: dict[str, Any], svc: Service, log: Any) -> Any:
+    """Create the optional screenshot-annotation hotkey listener, or None."""
+    combo = str(cfg.get("annotate_hotkey") or "").strip()
+    if not combo:
+        return None
+    import hotkey as hotkey_mod
+    return hotkey_mod.make_hotkey(
+        combo, False,
+        svc.start_annotated_dictation,
+        svc.start_annotated_dictation,
+        lambda: None,
+        log,
+    )
+
+
 def _signal_event(name: str) -> bool:
     """Ask the running instance to act; False when its event does not exist."""
     kernel32 = ctypes.windll.kernel32
@@ -678,6 +693,14 @@ def main() -> None:
     hk = build_hotkey(cfg, svc, log)
     svc.attach_hotkey(hk)
     hk.start()
+    ann_hk = build_annotate_hotkey(cfg, svc, log)
+    if ann_hk is not None:
+        try:
+            ann_hk.start()
+        except Exception:
+            log.exception("Annotate hotkey %s did not start", cfg.get("annotate_hotkey"))
+        else:
+            svc.attach_annotate_hotkey(ann_hk)
     watcher = cancel_mod.EscWatcher(svc.cancel_recording, log)
     svc.attach_cancel_watcher(watcher)
 

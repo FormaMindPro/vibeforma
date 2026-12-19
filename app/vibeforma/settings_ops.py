@@ -177,6 +177,7 @@ class SettingsOps(ServiceHost):
         """
         old_hotkey = self.cfg.get("hotkey")
         old_hold = bool(self.cfg.get("hold_to_talk", False))
+        old_ann_hotkey = str(self.cfg.get("annotate_hotkey") or "").strip()
         old_dev = self.cfg.get("input_device")
         old_api = bool(self.cfg.get("http_api"))
         old_port = int(self.cfg.get("http_port") or 8787)
@@ -222,6 +223,40 @@ class SettingsOps(ServiceHost):
         if (self.cfg["input_device"] != old_dev
                 and self.state == STATE_RECORDING and self.tray):
             self.tray.notify(self.tr("notify.device_next"))
+        new_ann_hotkey = str(self.cfg.get("annotate_hotkey") or "").strip()
+        if new_ann_hotkey != old_ann_hotkey:
+            old_ann_listener = getattr(self, "annotate_hotkey", None)
+            if not new_ann_hotkey:
+                self.annotate_hotkey = None
+                if old_ann_listener is not None:
+                    with contextlib.suppress(Exception):
+                        old_ann_listener.stop()
+            else:
+                import hotkey as hotkey_mod
+                new_ann_listener = hotkey_mod.make_hotkey(
+                    new_ann_hotkey, False,
+                    self.start_annotated_dictation,
+                    self.start_annotated_dictation,
+                    lambda: None,
+                    self.log,
+                )
+                try:
+                    new_ann_listener.start()
+                except Exception:
+                    self.log.exception(
+                        "Annotate hotkey %s did not start - keeping %s",
+                        new_ann_hotkey, old_ann_hotkey,
+                    )
+                    self.cfg["annotate_hotkey"] = old_ann_hotkey
+                    save(self.cfg)
+                    if self.tray:
+                        self.tray.notify(self.tr("notify.hotkey_failed",
+                                                 combo=new_ann_hotkey))
+                else:
+                    self.annotate_hotkey = new_ann_listener
+                    if old_ann_listener is not None:
+                        with contextlib.suppress(Exception):
+                            old_ann_listener.stop()
         self._apply_http_api(old_api, old_port)
 
     def _apply_http_api(self, old_api: bool, old_port: int) -> None:

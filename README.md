@@ -32,7 +32,7 @@
   <a href="https://github.com/FormaMindPro/vibeforma/issues">Issues</a>
 </p>
 
-> **VibeForma 0.6.1** fixes OpenCode V2 `Model.Ref` model selection (`provider/id`, e.g. `openrouter/meta/muse-ember-1.1`), clarifies the smart-cleanup UI labels, and restores green Linux CI. See [What's new](#whats-new-in-061).
+> **VibeForma 0.6.2** adds pointer & screenshot annotation dictation with OpenCode V2 vision (`opencode-go/muse-ember-1.1`), prefers `opencode-go` for bare model IDs, and speeds up audio resampling up to 96× in pure NumPy. See [What's new](#whats-new-in-062).
 
 ## What is VibeForma
 
@@ -57,6 +57,12 @@ The same app transcribes audio and video files, including whole folders, on the 
 | Integrations | CLI, MCP server for AI agents, local HTTP API on `127.0.0.1`, OpenAI-compatible endpoint, job API, stdin hook |
 | Own archive | dictionary, snippets, application profiles, history (opt-in, its sound a separate opt-in, per-entry re-recognition), statistics — files next to `config.json` |
 | Price | free and open source, MIT |
+
+## What's new in 0.6.2
+
+- **Pointer & screenshot dictation (`app/annotate.py`).** Tray item (`Dictate with screenshot...`), optional hotkey (`annotate_hotkey`), red highlight box + numbered pointer markers, bounded local PNG storage, and optional visual summary via OpenCode V2 session API (`opencode-go/muse-ember-1.1`).
+- **96× faster audio resampling (`app/audio.py`).** Cached `float32` FIR kernel (`48→16 kHz`) and chunked polyphase table (`44.1→16 kHz`), cutting a 32 ms callback frame from `1.73 ms` to `0.018 ms` and a 30 s batch from `2.93 s` to `56 ms`.
+- **OpenCode Go default preference.** Bare model IDs prefer `opencode-go` ahead of `openrouter` and `opencode`.
 
 ## What's new in 0.6.1
 
