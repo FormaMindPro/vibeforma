@@ -160,9 +160,11 @@ def test_dual_capture_pause_and_resume_preserves_clock() -> None:
     cap.stop()
 
 
-def test_loopback_falls_back_to_mono_and_skips_external_exit() -> None:
+def test_loopback_falls_back_to_mono_and_skips_external_exit(monkeypatch) -> None:
     import threading
     import time
+
+    monkeypatch.setattr(meeting_capture, "_make_resampler", lambda _rate: None)
 
     calls: list[tuple[int, int]] = []
     exit_threads: list[int] = []
