@@ -32,7 +32,7 @@
   <a href="https://github.com/FormaMindPro/vibeforma/issues">Issues</a>
 </p>
 
-> **VibeForma 0.6.3** fixes `test_annotate.py` on minimal CI runners without Pillow; includes pointer & screenshot annotation dictation with OpenCode V2 vision (`opencode-go/muse-ember-1.1`), `opencode-go` priority, and 96× faster audio resampling. See [What's new](#whats-new-in-063).
+> **VibeForma 0.6.4** upgrades screenshot dictation to a 2-step multi-monitor picker + drawing editor with direct `CF_DIB` clipboard paste, a crisp HUD vector pencil button, and 4 OpenCode V2 workflow upgrades (short dictations fast, voice rewrite, agent prompt mode, style guide file). See [What's new](#whats-new-in-064).
 
 ## What is VibeForma
 
@@ -57,6 +57,13 @@ The same app transcribes audio and video files, including whole folders, on the 
 | Integrations | CLI, MCP server for AI agents, local HTTP API on `127.0.0.1`, OpenAI-compatible endpoint, job API, stdin hook |
 | Own archive | dictionary, snippets, application profiles, history (opt-in, its sound a separate opt-in, per-entry re-recognition), statistics — files next to `config.json` |
 | Price | free and open source, MIT |
+
+## What's new in 0.6.4
+
+- **2-step multi-monitor screenshot & drawing.** Pick any region or full monitor across all screens, draw with pen/box/arrow/points + `Ctrl+Z`, and paste directly via Windows `CF_DIB` clipboard with zero leftover PNG files (`annotate_output = "clipboard"`, `annotate_use_opencode_vision = False` by default).
+- **HUD vector pencil button.** Replaces the emoji icon with a crisp DPI-scaled vector pencil and widens the panel header to `416 px`.
+- **OpenCode V2 workflow upgrades.** Short-dictation bypass (`opencode_min_words = 5`), trailing voice rewrite trigger (`rewrite this ...` / `перепиши это ...`), `agent_prompt` mode, and optional local style guide file (`opencode_style_file`).
+- **Fixes.** Eliminated cross-thread Tk `pyimage` errors by opening the editor as a modal `Toplevel` on the HUD thread.
 
 ## What's new in 0.6.3
 

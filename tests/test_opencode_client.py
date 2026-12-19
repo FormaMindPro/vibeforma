@@ -201,6 +201,10 @@ def test_config_defaults_opt_in() -> None:
     assert config.DEFAULTS["opencode_timeout_s"] == 8
     assert config.DEFAULTS["opencode_state_dir"] == ""
     assert config.DEFAULTS["opencode_send_vocabulary"] is True
+    assert config.DEFAULTS["opencode_min_words"] == 5
+    assert config.DEFAULTS["opencode_voice_rewrite"] is True
+    assert config.DEFAULTS["opencode_mode"] == "cleanup"
+    assert config.DEFAULTS["opencode_style_file"] == ""
 
 
 def test_discover_and_privacy(tmp_path: Path) -> None:
@@ -408,6 +412,7 @@ def test_rewrite_dictation_opt_in_profiles_and_fail_open(
             "opencode_enabled": True,
             "opencode_state_dir": str(tmp_path),
             "opencode_send_vocabulary": True,
+            "opencode_min_words": 0,
         }
         # Per-app profile can disable rewriting even when globally enabled.
         out, changed = opencode_client.rewrite_dictation(
@@ -532,6 +537,57 @@ def test_analyze_image_session_lifecycle_and_cleanup(tmp_path: Path) -> None:
             "ignored",
             {**cfg, "annotate_use_opencode_vision": False},
         ) == ("", False)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_short_dictations_fast_voice_rewrite_mode_and_style(tmp_path: Path) -> None:
+    # Voice rewrite splitter handles RU and EN triggers, ignores normal prose.
+    assert opencode_client.split_voice_rewrite(
+        "\u041f\u0440\u0438\u0432\u0435\u0442. \u041f\u0435\u0440\u0435\u043f\u0438\u0448\u0438 \u044d\u0442\u043e \u043a\u043e\u0440\u043e\u0447\u0435"
+    ) == ("\u041f\u0440\u0438\u0432\u0435\u0442", "\u043a\u043e\u0440\u043e\u0447\u0435")
+    assert opencode_client.split_voice_rewrite(
+        "Ship it today, rewrite this as a bullet list."
+    ) == ("Ship it today", "as a bullet list")
+    assert opencode_client.split_voice_rewrite(
+        "\u042f \u043f\u0435\u0440\u0435\u043f\u0438\u0448\u0443 \u044d\u0442\u043e \u0437\u0430\u0432\u0442\u0440\u0430"
+    ) is None
+
+    style_file = tmp_path / "style.md"
+    style_file.write_text("Prefer short sentences. Avoid hype.", encoding="utf-8")
+
+    state = _MockOpenCodeState()
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state)
+        cfg: dict[str, Any] = {
+            "opencode_enabled": True,
+            "opencode_state_dir": str(tmp_path),
+            "opencode_min_words": 5,
+            "opencode_voice_rewrite": True,
+            "opencode_mode": "agent_prompt",
+            "opencode_style_file": str(style_file),
+        }
+        # Short dictation skips OpenCode completely (0 HTTP POSTs).
+        out, changed = opencode_client.rewrite_dictation("ok thanks", cfg)
+        assert (out, changed) == ("ok thanks", False)
+        assert [r for r in state.requests if r[0] == "POST"] == []
+
+        # Voice rewrite bypasses min_words and injects style + agent_prompt mode.
+        out, changed = opencode_client.rewrite_dictation(
+            "fix button. rewrite this shorter",
+            cfg,
+        )
+        assert out == "Cleaned output."
+        assert changed is True
+        sent = next(r[2] for r in state.requests if r[0] == "POST")
+        assert sent is not None
+        prompt = sent["prompt"]
+        assert "Goal, Constraints, Done criteria, Open questions" in prompt
+        assert "Prefer short sentences. Avoid hype." in prompt
+        assert "One-shot rewrite instruction from the user:\nshorter" in prompt
+        assert prompt.endswith("Dictation:\nfix button")
     finally:
         server.shutdown()
         server.server_close()

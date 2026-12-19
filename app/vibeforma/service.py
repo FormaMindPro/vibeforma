@@ -358,7 +358,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         self.tray = None
         self.hotkey = None
         self.annotate_hotkey: Any = None
-        self._pending_annotate: tuple[Any, bytes] | None = None
+        self._pending_annotate: tuple[Any, bytes, Any] | None = None
         self._annotate_busy = False
         self.cancel_watcher = None
         self.hud_launcher: Any = None
@@ -626,58 +626,150 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         self.stop_recording("hold")
 
     # -- annotated screenshot dictation ----------------------------------
-    def start_annotated_dictation(self) -> None:
-        """Capture a screen region or pointer points, then start voice dictation."""
-        if self.state == STATE_RECORDING:
-            self.stop_recording("manual")
-            return
-        if self.state != STATE_IDLE or self._annotate_busy:
-            self.log.info("Annotate dictation ignored: state=%s busy=%s",
-                          self.state, self._annotate_busy)
-            return
-        self._annotate_busy = True
+    def begin_annotated_capture(
+        self,
+        picked: dict[str, Any],
+        *,
+        target_hwnd: int | None = None,
+        window_title: str = "",
+        process_name: str = "",
+    ) -> None:
+        """Save an annotated capture from the UI overlay and start recording."""
+        try:
+            import annotate as annotate_mod
 
-        def _worker() -> None:
-            try:
-                import annotate as annotate_mod
-                import insert as insert_mod
-
-                target_hwnd = insert_mod.get_foreground_hwnd()
-                window_title = str(insert_mod.window_title(target_hwnd) or "")
-                process_name = str(insert_mod.window_process_name(target_hwnd) or "")
-                shot = annotate_mod.capture_screen()
-                picked = annotate_mod.run_interactive_overlay(shot)
-                if picked is None:
-                    self.log.info("Annotate overlay cancelled")
-                    return
+            output_mode = str(self.cfg.get("annotate_output") or "clipboard").strip().lower()
+            if output_mode == "file":
                 shots_dir = str(self.cfg.get("annotate_dir") or "").strip()
                 if not shots_dir:
                     shots_dir = annotate_mod.default_shots_dir(
                         os.path.dirname(self.log_path()) or "."
                     )
                 max_files = int(self.cfg.get("annotate_max_files", 50) or 50)
+                max_age_days = float(self.cfg.get("annotate_max_age_days", 7) or 7)
+                annotated_img = annotate_mod.draw_pointer_overlay(
+                    picked["image"],
+                    box=picked.get("box"),
+                    points=picked.get("points") or (),
+                    annotations=picked.get("annotations") or (),
+                )
                 capture, png_bytes = annotate_mod.build_capture(
                     picked["image"],
                     shots_dir,
                     box=picked.get("box"),
                     points=picked.get("points") or (),
+                    annotations=picked.get("annotations") or (),
                     window_title=window_title,
                     process_name=process_name,
                     max_files=max_files,
+                    max_age_days=max_age_days,
                 )
-                self._pending_annotate = (capture, png_bytes)
-                self._panel_mode = False
-                self.start_recording()
-                if target_hwnd:
-                    self._target_hwnd = target_hwnd
-                if window_title:
-                    self._target_title = window_title
+            else:
+                capture, png_bytes, annotated_img = annotate_mod.build_capture_in_memory(
+                    picked["image"],
+                    box=picked.get("box"),
+                    points=picked.get("points") or (),
+                    annotations=picked.get("annotations") or (),
+                    window_title=window_title,
+                    process_name=process_name,
+                )
+            own_target = not target_hwnd
+            self._pending_annotate = (capture, png_bytes, annotated_img)
+            self._panel_mode = own_target
+            self.start_recording()
+            if not own_target and target_hwnd:
+                self._target_hwnd = target_hwnd
+            if window_title:
+                self._target_title = window_title
+        except Exception as exc:
+            self._pending_annotate = None
+            self.log.exception("Annotate capture failed: %s", exc)
+            if self.tray:
+                self.tray.notify(self.tr("notify.annotate_failed", error=str(exc)))
+
+    def start_annotated_dictation(
+        self,
+        *,
+        target_hwnd: int | None = None,
+        on_done: Any = None,
+    ) -> None:
+        """Capture a screen region or pointer marks, then start voice dictation."""
+        def _finish_cb() -> None:
+            if callable(on_done):
+                with contextlib.suppress(Exception):
+                    on_done()
+
+        if self.state == STATE_RECORDING:
+            self.stop_recording("manual")
+            _finish_cb()
+            return
+        if self.state != STATE_IDLE or self._annotate_busy:
+            self.log.info("Annotate dictation ignored: state=%s busy=%s",
+                          self.state, self._annotate_busy)
+            _finish_cb()
+            return
+        # Prefer the HUD's main Tk thread so PhotoImage never hits pyimage errors.
+        if self.cfg.get("hud", True) and on_done is None:
+            try:
+                import insert as insert_mod
+                chosen = (
+                    target_hwnd
+                    if target_hwnd is not None
+                    else insert_mod.get_foreground_hwnd()
+                )
+            except Exception:  # noqa: BLE001 - foreground probe is best-effort
+                chosen = target_hwnd
+            self._ensure_hud()
+            self.live["annotate_target_hwnd"] = chosen
+            self.live["open_annotate"] = True
+            return
+        self._annotate_busy = True
+
+        def _worker() -> None:
+            restored = False
+            try:
+                import annotate as annotate_mod
+                import insert as insert_mod
+
+                chosen_hwnd = (
+                    target_hwnd
+                    if target_hwnd is not None
+                    else insert_mod.get_foreground_hwnd()
+                )
+                own_target = (not chosen_hwnd) or bool(
+                    insert_mod.is_own_window(chosen_hwnd)
+                )
+                window_title = (
+                    "" if own_target else str(insert_mod.window_title(chosen_hwnd) or "")
+                )
+                process_name = (
+                    ""
+                    if own_target
+                    else str(insert_mod.window_process_name(chosen_hwnd) or "")
+                )
+                if callable(on_done):
+                    time.sleep(0.15)
+                shot = None
+                picked = annotate_mod.run_interactive_overlay(shot)
+                _finish_cb()
+                restored = True
+                if picked is None:
+                    self.log.info("Annotate overlay cancelled")
+                    return
+                self.begin_annotated_capture(
+                    picked,
+                    target_hwnd=None if own_target else chosen_hwnd,
+                    window_title=window_title,
+                    process_name=process_name,
+                )
             except Exception as exc:
                 self._pending_annotate = None
                 self.log.exception("Annotate dictation failed: %s", exc)
                 if self.tray:
                     self.tray.notify(self.tr("notify.annotate_failed", error=str(exc)))
             finally:
+                if not restored:
+                    _finish_cb()
                 self._annotate_busy = False
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -1684,12 +1776,16 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                     self._discard_cancelled()
                     return
             pending_annotate = getattr(self, "_pending_annotate", None)
+            annotate_image: Any = None
             if pending_annotate is not None:
                 self._pending_annotate = None
                 import annotate as annotate_mod
-                capture, png_bytes = pending_annotate
+                if len(pending_annotate) == 3:
+                    capture, png_bytes, annotate_image = pending_annotate
+                else:
+                    capture, png_bytes = pending_annotate
                 vision_summary = ""
-                if self.cfg.get("annotate_use_opencode_vision", True):
+                if self.cfg.get("annotate_use_opencode_vision", False):
                     vision_summary, vis_ok = opencode_client.describe_annotated_dictation(
                         png_bytes,
                         text,
@@ -1704,9 +1800,13 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                 if self._cancel_evt.is_set():
                     self._discard_cancelled()
                     return
-                text = annotate_mod.format_annotated_prompt(
-                    text, capture, vision_summary=vision_summary
-                )
+                if capture.image_path or vision_summary:
+                    text = annotate_mod.format_annotated_prompt(
+                        text, capture, vision_summary=vision_summary
+                    )
+                # Keep image in clipboard mode only when no file path was saved.
+                if capture.image_path:
+                    annotate_image = None
             if not text:
                 # The cleanup dropped the whole phrase (fillers only):
                 # nothing reaches the field, and the person hears about it.
@@ -1726,6 +1826,9 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             draft_wav = self._panel_wav(buf, wav, doubtful and not tail_only)
             if self._panel_mode:
                 self._panel_mode = False
+                if annotate_image is not None:
+                    import insert as insert_mod
+                    insert_mod.copy_image(annotate_image, log=self.log)
                 self._show_draft(text, wav=draft_wav,
                                  run_hook=action is None,
                                  uncertain=uncertain, offer=doubtful)
@@ -1733,6 +1836,9 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             if transcript.needs_review(rows):
                 self.log.info("Low confidence — the phrase waits in the "
                               "panel draft")
+                if annotate_image is not None:
+                    import insert as insert_mod
+                    insert_mod.copy_image(annotate_image, log=self.log)
                 self._show_draft(text, wav=draft_wav,
                                  run_hook=action is None,
                                  uncertain=uncertain, offer=doubtful)
@@ -1745,13 +1851,24 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                 # another: never a silent paste and never a dialog — the text
                 # waits in the panel draft.
                 self.log.info("Target window changed — draft in the panel")
+                if annotate_image is not None:
+                    insert_mod.copy_image(annotate_image, log=self.log)
                 self._show_draft(text, wav=draft_wav,
                                  run_hook=action is None,
                                  uncertain=uncertain, offer=doubtful)
                 return
+            if annotate_image is not None:
+                insert_mod.paste_clipboard_image(
+                    annotate_image, target_hwnd=target_hwnd, log=self.log
+                )
             undo_state: dict[str, Any] = {}
+            restore_clip = (
+                False
+                if annotate_image is not None
+                else self.cfg.get("restore_clipboard", True)
+            )
             result = insert_mod.insert_text(
-                text, restore_clipboard=self.cfg.get("restore_clipboard", True),
+                text, restore_clipboard=restore_clip,
                 log=self.log, target_hwnd=target_hwnd,
                 paste_method=self.cfg.get("paste_method", "shift_insert"),
                 exclude_history=self.cfg.get("clipboard_exclude_history",

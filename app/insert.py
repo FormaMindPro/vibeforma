@@ -21,7 +21,115 @@ PASTE_DELAY_S = 0.03   # before the paste, let the clipboard settle
 AFTER_DELAY_S = 0.06   # after the paste so slow apps register it
 RESTORE_DELAY_S = 1.0  # give the target app time to read the clipboard
 UNDO_VK = 0x5A         # VK_Z: layout-independent Ctrl+Z
+CF_DIB = 8             # Windows device-independent bitmap (clipboard image)
 CF_UNICODETEXT = 13    # the text format pyperclip pastes and copies back
+GMEM_MOVEABLE = 0x0002
+VK_V = 0x56
+
+
+def copy_image_dib(dib_bytes: bytes, log: logging.Logger | None = None) -> bool:
+    """Copy raw Windows ``CF_DIB`` bytes onto the clipboard (no temp files)."""
+    if sys.platform != "win32" or not dib_bytes:
+        return False
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        kernel32.GlobalAlloc.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.restype = ctypes.c_int
+        kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.OpenClipboard.restype = ctypes.c_int
+        user32.EmptyClipboard.restype = ctypes.c_int
+        user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        user32.SetClipboardData.restype = ctypes.c_void_p
+        user32.CloseClipboard.restype = ctypes.c_int
+
+        hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(dib_bytes))
+        if not hmem:
+            return False
+        ptr = kernel32.GlobalLock(hmem)
+        if not ptr:
+            kernel32.GlobalFree(hmem)
+            return False
+        try:
+            ctypes.memmove(ptr, dib_bytes, len(dib_bytes))
+        finally:
+            kernel32.GlobalUnlock(hmem)
+
+        opened = False
+        for _ in range(5):
+            if user32.OpenClipboard(None):
+                opened = True
+                break
+            time.sleep(0.02)
+        if not opened:
+            kernel32.GlobalFree(hmem)
+            return False
+        try:
+            user32.EmptyClipboard()
+            if not user32.SetClipboardData(CF_DIB, hmem):
+                kernel32.GlobalFree(hmem)
+                return False
+            # Clipboard owns hmem after SetClipboardData succeeds.
+        finally:
+            user32.CloseClipboard()
+        return True
+    except Exception as exc:  # noqa: BLE001 - clipboard access is best-effort
+        if log:
+            log.warning("Clipboard image copy failed: %s", exc)
+        return False
+
+
+def copy_image(image: Any, log: logging.Logger | None = None) -> bool:
+    """Copy a Pillow image onto the Windows clipboard as ``CF_DIB``."""
+    try:
+        import annotate as annotate_mod
+        dib = annotate_mod.image_to_dib(image)
+    except Exception as exc:  # noqa: BLE001 - image conversion is best-effort
+        if log:
+            log.warning("Image to DIB failed: %s", exc)
+        return False
+    return copy_image_dib(dib, log=log)
+
+
+def paste_clipboard_image(
+    image: Any,
+    *,
+    target_hwnd: int | None = None,
+    after_delay_s: float = 0.22,
+    log: logging.Logger | None = None,
+) -> bool:
+    """Put ``image`` on the clipboard as ``CF_DIB`` and send layout-safe Ctrl+V."""
+    if not copy_image(image, log=log):
+        return False
+    wait_for_modifiers_released(log=log)
+    if target_hwnd and get_foreground_hwnd() != target_hwnd:
+        if log:
+            log.info("Target window changed — screenshot stays in clipboard")
+        return False
+    from pynput.keyboard import Controller, Key, KeyCode
+
+    kb = Controller()
+    time.sleep(PASTE_DELAY_S)
+    if target_hwnd and get_foreground_hwnd() != target_hwnd:
+        if log:
+            log.info("Target window changed — screenshot stays in clipboard")
+        return False
+    with kb.pressed(Key.ctrl):
+        vk_v = KeyCode.from_vk(VK_V)
+        kb.press(vk_v)
+        kb.release(vk_v)
+    if after_delay_s > 0:
+        time.sleep(after_delay_s)
+    if log:
+        log.info("Pasted screenshot image from clipboard")
+    return True
 SELECTION_MAX_CHARS = 400  # a selected term or phrase, never a document
 SELECTION_POLL_S = 0.02    # clipboard settle step after the copy keystroke
 SELECTION_POLLS = 10       # the copy never blocks a take for more than ~0.2 s

@@ -2768,8 +2768,31 @@ class SettingsWindow:
             value=bool(c.get("opencode_send_vocabulary", True)))
         self.v_opencode_prompt = tk.StringVar(
             value=str(c.get("opencode_prompt") or ""))
+        self.v_opencode_mode = tk.StringVar(
+            value=str(c.get("opencode_mode") or "cleanup"))
+        self.v_opencode_min_words = tk.IntVar(
+            value=int(c.get("opencode_min_words", 5) if c.get("opencode_min_words") is not None else 5))
+        self.v_opencode_voice_rw = tk.BooleanVar(
+            value=bool(c.get("opencode_voice_rewrite", True)))
+        self.v_opencode_style_file = tk.StringVar(
+            value=str(c.get("opencode_style_file") or ""))
         self._row(f, self.tr("settings.opencode_model"),
                   make_entry(self.v_opencode_model))
+        mode_menu = ttk.Combobox(
+            f, textvariable=self.v_opencode_mode,
+            values=("cleanup", "agent_prompt"), state="readonly", width=18,
+        )
+        self._row(f, self.tr("settings.opencode_mode"), mode_menu)
+        self._row(f, self.tr("settings.opencode_min_words"),
+                  tk.Spinbox(f, from_=0, to=50,
+                             textvariable=self.v_opencode_min_words,
+                             width=6, bg=FIELD_BG, fg=FG,
+                             buttonbackground=FIELD_BG, relief="flat",
+                             insertbackground=FG))
+        self._bind(f, self.v_opencode_voice_rw,
+                   self.tr("settings.opencode_voice_rewrite"))
+        self._row(f, self.tr("settings.opencode_style_file"),
+                  make_entry(self.v_opencode_style_file))
         self._row(f, self.tr("settings.opencode_timeout"),
                   tk.Spinbox(f, from_=1, to=30,
                              textvariable=self.v_opencode_timeout,
@@ -2796,7 +2819,7 @@ class SettingsWindow:
         self.v_annotate_hotkey = tk.StringVar(
             value=str(c.get("annotate_hotkey") or ""))
         self.v_annotate_vision = tk.BooleanVar(
-            value=bool(c.get("annotate_use_opencode_vision", True)))
+            value=bool(c.get("annotate_use_opencode_vision", False)))
         self.v_annotate_dir = tk.StringVar(
             value=str(c.get("annotate_dir") or ""))
         self._row(f, self.tr("settings.annotate_hotkey"),
@@ -3159,6 +3182,10 @@ class SettingsWindow:
         self.v_opencode_timeout.set(d["opencode_timeout_s"])
         self.v_opencode_vocab.set(d["opencode_send_vocabulary"])
         self.v_opencode_prompt.set(d["opencode_prompt"])
+        self.v_opencode_mode.set(d["opencode_mode"])
+        self.v_opencode_min_words.set(d["opencode_min_words"])
+        self.v_opencode_voice_rw.set(d["opencode_voice_rewrite"])
+        self.v_opencode_style_file.set(d["opencode_style_file"])
         self.v_annotate_hotkey.set(d["annotate_hotkey"])
         self.v_annotate_vision.set(d["annotate_use_opencode_vision"])
         self.v_annotate_dir.set(d["annotate_dir"])
@@ -4026,6 +4053,18 @@ class SettingsWindow:
             c["opencode_timeout_s"] = max(1, min(30, oc_timeout))
             c["opencode_send_vocabulary"] = bool(self.v_opencode_vocab.get())
             c["opencode_prompt"] = self.v_opencode_prompt.get().strip()
+            if hasattr(self, "v_opencode_mode"):
+                mode_val = self.v_opencode_mode.get().strip().lower()
+                c["opencode_mode"] = (
+                    mode_val if mode_val in ("cleanup", "agent_prompt") else "cleanup"
+                )
+                try:
+                    min_w = int(self.v_opencode_min_words.get())
+                except (tk.TclError, ValueError):
+                    min_w = int(DEFAULTS["opencode_min_words"])
+                c["opencode_min_words"] = max(0, min(50, min_w))
+                c["opencode_voice_rewrite"] = bool(self.v_opencode_voice_rw.get())
+                c["opencode_style_file"] = self.v_opencode_style_file.get().strip()
         if hasattr(self, "v_annotate_hotkey"):
             c["annotate_hotkey"] = self.v_annotate_hotkey.get().strip()
             c["annotate_use_opencode_vision"] = bool(self.v_annotate_vision.get())

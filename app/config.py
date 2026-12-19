@@ -8,7 +8,7 @@ from typing import Any
 import dictionary
 import snippets
 
-VERSION = "0.6.3"
+VERSION = "0.6.4"
 
 SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
 # The service folder holds run.cmd and main.py both in a source checkout
@@ -143,11 +143,17 @@ DEFAULTS = {
     "opencode_timeout_s": 8,            # request deadline, kept inside 1-30 s
     "opencode_state_dir": "",           # empty = $XDG_STATE_HOME/opencode
     "opencode_send_vocabulary": True,   # include dictionary/hotwords in prompt
+    "opencode_min_words": 5,            # short dictations skip rewrite (0 = always)
+    "opencode_voice_rewrite": True,     # split trailing 'rewrite this ...' command
+    "opencode_mode": "cleanup",         # cleanup | agent_prompt
+    "opencode_style_file": "",          # optional local .md/.txt style guide path
     # Optional pointer + screenshot annotation dictation (uses opencode_model).
     "annotate_hotkey": "",              # optional toggle combo; empty = tray only
-    "annotate_dir": "",                 # empty = local shots/ folder next to data
-    "annotate_use_opencode_vision": True,  # analyze shot via OpenCode session API
+    "annotate_output": "clipboard",     # clipboard (no files) | file (save PNG)
+    "annotate_dir": "",                 # empty = local shots/ folder (file mode)
+    "annotate_use_opencode_vision": False, # optional OpenCode vision summary (off)
     "annotate_max_files": 50,           # keep at most N saved PNG captures
+    "annotate_max_age_days": 7,         # auto-prune PNG captures older than N days
     "history": False,                   # keep a local dictation history (opt-in)
     "history_app": False,               # remember the target app in the history
     "history_audio": False,             # keep the WAV of each dictation (opt-in)

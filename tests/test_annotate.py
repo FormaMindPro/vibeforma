@@ -20,9 +20,11 @@ import config  # noqa: E402
 
 
 def test_annotate_config_defaults() -> None:
+    assert config.DEFAULTS["annotate_output"] == "clipboard"
     assert config.DEFAULTS["annotate_dir"] == ""
-    assert config.DEFAULTS["annotate_use_opencode_vision"] is True
+    assert config.DEFAULTS["annotate_use_opencode_vision"] is False
     assert config.DEFAULTS["annotate_max_files"] == 50
+    assert config.DEFAULTS["annotate_max_age_days"] == 7
 
 
 def test_normalize_box_clamps_and_rejects_tiny_drag() -> None:
@@ -107,3 +109,66 @@ def test_build_capture_and_format_prompt(tmp_path: Path) -> None:
     assert "Visual: " in prompt
     assert f"Screenshot: {capture.image_path}" in prompt
     assert time.time() >= capture.created_at
+
+
+def test_draw_strokes_arrows_and_age_pruning(tmp_path: Path) -> None:
+    src = Image.new("RGB", (240, 160), (20, 24, 32))
+    anns = [
+        {"kind": "stroke", "points": [(10, 10), (80, 10), (80, 50)], "color": "#ffcc00", "width": 4},
+        {"kind": "arrow", "start": (100, 100), "end": (180, 60), "color": "#34c759", "width": 4},
+        {"kind": "box", "rect": (150, 20, 220, 70), "color": "#007aff"},
+        {"kind": "point", "pt": (40, 120), "color": "#ff3b30"},
+    ]
+    capture, png_bytes = annotate.build_capture(
+        src,
+        str(tmp_path),
+        annotations=anns,
+        window_title="Editor",
+        max_files=10,
+        max_age_days=7,
+    )
+    assert png_bytes.startswith(b"\x89PNG")
+    assert capture.stroke_count == 1
+    assert capture.arrow_count == 1
+    assert capture.box == (150, 20, 220, 70)
+    assert capture.points == ((40, 120),)
+    prompt = annotate.format_annotated_prompt("Fix alignment", capture)
+    assert "strokes=1" in prompt
+    assert "arrows=1" in prompt
+
+    # Age-based pruning removes files older than max_age_days.
+    now = 1700000000.0
+    old_p = annotate.save_capture(src, str(tmp_path / "age"), max_files=0, max_age_days=0, now=now - 10 * 86400)
+    fresh_p = annotate.save_capture(src, str(tmp_path / "age"), max_files=0, max_age_days=0, now=now - 2 * 86400)
+    os.utime(old_p, (now - 10 * 86400, now - 10 * 86400))
+    os.utime(fresh_p, (now - 2 * 86400, now - 2 * 86400))
+    removed = annotate.prune_old_captures(str(tmp_path / "age"), max_files=50, max_age_days=7, now=now)
+    assert removed == 1
+    assert not os.path.exists(old_p)
+    assert os.path.exists(fresh_p)
+
+
+def test_in_memory_clipboard_capture_writes_no_file_and_encodes_dib(tmp_path: Path) -> None:
+    src = Image.new("RGB", (180, 120), (30, 40, 50))
+    capture, png_bytes, annotated = annotate.build_capture_in_memory(
+        src,
+        annotations=[{"kind": "arrow", "start": (10, 10), "end": (90, 60), "color": "#ff3b30"}],
+        window_title="OpenCode",
+        process_name="OpenCode.exe",
+    )
+    assert capture.image_path == ""
+    assert list(tmp_path.iterdir()) == []
+    assert png_bytes.startswith(b"\x89PNG")
+    assert annotated.size == (180, 120)
+    prompt = annotate.format_annotated_prompt("Fix this button", capture)
+    assert "Fix this button" in prompt
+    assert "Screenshot:" not in prompt
+    assert "arrows=1" in prompt
+
+    dib = annotate.image_to_dib(annotated)
+    assert len(dib) > 40
+    # BITMAPINFOHEADER starts with header size 40 (little-endian uint32).
+    assert int.from_bytes(dib[:4], "little") == 40
+    mons = annotate.list_monitors()
+    assert len(mons) >= 1
+    assert mons[0][2] > mons[0][0] and mons[0][3] > mons[0][1]

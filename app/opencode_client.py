@@ -23,6 +23,7 @@ import contextlib
 import http.client
 import json
 import os
+import re
 import stat
 import threading
 import time
@@ -34,6 +35,9 @@ from typing import Any
 MAX_REGISTRATION_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_STYLE_BYTES = 16 * 1024
+DEFAULT_MIN_WORDS = 5
+OPENCODE_MODES = ("cleanup", "agent_prompt")
 DEFAULT_TIMEOUT_S = 8.0
 DEFAULT_VISION_TIMEOUT_S = 20.0
 DEFAULT_VISION_POLL_S = 0.4
@@ -61,6 +65,29 @@ DEFAULT_PROMPT = (
     "remove filler words and false starts. "
     "Do not translate, answer questions, add commentary, or wrap the output in quotes. "
     "Return only the cleaned text."
+)
+
+AGENT_PROMPT_INSTRUCTION = (
+    "Turn the following speech-to-text dictation into a concise, actionable prompt "
+    "for a coding or AI agent. Keep the exact original language. "
+    "Structure only the sections that have content from the dictation: "
+    "Goal, Constraints, Done criteria, Open questions. "
+    "Do not invent requirements, do not answer the prompt, and do not add commentary."
+)
+
+_VOICE_REWRITE_RE = re.compile(
+    r"^(?P<body>.+?)"
+    r"(?:[\.\!\?\;\:\u2014]+|,\s+)\s*"
+    r"(?P<trigger>"
+    r"\u043f\u0435\u0440\u0435\u043f\u0438\u0448\u0438\s+\u044d\u0442\u043e|"
+    r"\u043f\u0435\u0440\u0435\u0444\u043e\u0440\u043c\u0443\u043b\u0438\u0440\u0443\u0439\s+\u044d\u0442\u043e|"
+    r"\u0441\u0434\u0435\u043b\u0430\u0439\s+\u044d\u0442\u043e|"
+    r"\u043e\u0444\u043e\u0440\u043c\u0438\s+\u044d\u0442\u043e|"
+    r"rewrite\s+this|"
+    r"rephrase\s+this"
+    r")"
+    r"(?:[\s,:\u2014-]+(?P<inst>.+))?[\.\!\?]*$",
+    re.IGNORECASE | re.DOTALL,
 )
 
 _LOOPBACK_IPV4 = frozenset({"127.0.0.1", "localhost", "0.0.0.0"})  # noqa: S104 - mapped to loopback, never bound
@@ -615,22 +642,91 @@ def _normalize_vocabulary(vocabulary: Iterable[str]) -> list[str]:
     return terms
 
 
+def word_count(text: str) -> int:
+    """Count whitespace-separated tokens in ``text``."""
+    return len(text.split())
+
+
+def split_voice_rewrite(text: str) -> tuple[str, str] | None:
+    """Split a trailing spoken rewrite command from dictated text.
+
+    Recognizes explicit imperative triggers after punctuation (for example
+    ``... . Rewrite this as a bullet list`` or RU ``... . \u041f\u0435\u0440\u0435\u043f\u0438\u0448\u0438 \u044d\u0442\u043e \u043f\u043e\u043a\u043e\u0440\u043e\u0447\u0435``).
+    Returns ``(body, instruction)`` or ``None`` when no command is present.
+    """
+    raw = text.strip()
+    if not raw:
+        return None
+    match = _VOICE_REWRITE_RE.match(raw)
+    if match is None:
+        return None
+    body = match.group("body").strip()
+    inst = (match.group("inst") or "").strip().rstrip(".!?").strip()
+    if not body:
+        return None
+    if not inst:
+        inst = "Improve clarity and structure."
+    return body, inst
+
+
+def load_style_guide(path: str, *, max_bytes: int = MAX_STYLE_BYTES) -> str:
+    """Read an optional bounded local style-guide file (fail-open to empty)."""
+    target = str(path or "").strip()
+    if not target:
+        return ""
+    expanded = os.path.expanduser(target)
+    try:
+        st = os.stat(expanded)
+    except OSError:
+        return ""
+    if not stat.S_ISREG(st.st_mode) or st.st_size <= 0:
+        return ""
+    try:
+        with open(expanded, "rb") as fh:
+            data = fh.read(max(1, int(max_bytes)))
+    except OSError:
+        return ""
+    return data.decode("utf-8", errors="replace").strip()
+
+
+def _resolve_mode_instruction(mode: str, custom_instruction: str) -> str:
+    custom = custom_instruction.strip()
+    if custom:
+        return custom
+    if mode.strip().lower() == "agent_prompt":
+        return AGENT_PROMPT_INSTRUCTION
+    return DEFAULT_PROMPT
+
+
 def build_rewrite_prompt(
     text: str,
     *,
     instruction: str = "",
+    mode: str = "cleanup",
+    style_guide: str = "",
+    voice_instruction: str = "",
     app_name: str = "",
     vocabulary: Iterable[str] = (),
 ) -> str:
-    """Build the one-shot prompt sent to OpenCode for dictation cleanup."""
-    base = instruction.strip() or DEFAULT_PROMPT
+    """Build the one-shot prompt sent to OpenCode for dictation cleanup/rewrite."""
+    base = _resolve_mode_instruction(mode, instruction)
     parts = [base]
+    style_clean = style_guide.strip()
+    if style_clean:
+        parts.append("Writing style instructions:\n" + style_clean)
     app_clean = app_name.strip()
     if app_clean:
         parts.append(f"Target application: {app_clean}.")
     terms = _normalize_vocabulary(vocabulary)
     if terms:
         parts.append("Preferred spellings: " + ", ".join(terms) + ".")
+    voice_clean = voice_instruction.strip()
+    if voice_clean:
+        parts.append(
+            "One-shot rewrite instruction from the user:\n"
+            + voice_clean
+            + "\nReturn only the rewritten text, no commentary."
+        )
     parts.append("Dictation:\n" + text)
     return "\n\n".join(parts)
 
@@ -682,6 +778,13 @@ def rewrite_dictation(
         or cfg.get("opencode_model")
         or ""
     ).strip()
+    mode = str(
+        (profile.get("opencode_mode") if isinstance(profile, dict) else "")
+        or cfg.get("opencode_mode")
+        or "cleanup"
+    ).strip().lower()
+    if mode not in OPENCODE_MODES:
+        mode = "cleanup"
     instruction = str(
         (profile.get("opencode_prompt") if isinstance(profile, dict) else "")
         or cfg.get("opencode_prompt")
@@ -689,6 +792,39 @@ def rewrite_dictation(
     ).strip()
     app_name = str(profile.get("name") or "") if isinstance(profile, dict) else ""
     vocab: Iterable[str] = vocabulary if cfg.get("opencode_send_vocabulary", True) else ()
+
+    # Feature 2: voice-triggered one-shot rewrite ("... . Rewrite this shorter").
+    body_text = text
+    voice_inst = ""
+    if bool(cfg.get("opencode_voice_rewrite", True)):
+        split = split_voice_rewrite(text)
+        if split is not None:
+            body_text, voice_inst = split
+            if log is not None:
+                log.info("OpenCode voice rewrite command detected")
+
+    # Feature 1: short dictations skip OpenCode for instant paste unless an
+    # explicit voice rewrite command was spoken.
+    try:
+        min_words = max(0, int(cfg.get("opencode_min_words", DEFAULT_MIN_WORDS)))
+    except (TypeError, ValueError):
+        min_words = DEFAULT_MIN_WORDS
+    if not voice_inst and min_words > 0 and word_count(text) < min_words:
+        if log is not None:
+            log.info(
+                "OpenCode rewrite skipped: short dictation (%d < %d words)",
+                word_count(text),
+                min_words,
+            )
+        return text, False
+
+    # Feature 4: optional bounded local writing-style guide file.
+    style_path = str(
+        (profile.get("opencode_style_file") if isinstance(profile, dict) else "")
+        or cfg.get("opencode_style_file")
+        or ""
+    ).strip()
+    style_guide = load_style_guide(style_path)
 
     try:
         discover_budget = min(DEFAULT_DISCOVER_TIMEOUT_S, timeout_s)
@@ -700,7 +836,13 @@ def rewrite_dictation(
                 log.info("OpenCode rewrite skipped: service is not running")
             return text, False
         prompt = build_rewrite_prompt(
-            text, instruction=instruction, app_name=app_name, vocabulary=vocab
+            body_text,
+            instruction=instruction,
+            mode=mode,
+            style_guide=style_guide,
+            voice_instruction=voice_inst,
+            app_name=app_name,
+            vocabulary=vocab,
         )
         rewritten = generate_text(
             service, prompt, model_id=model_id,
@@ -897,7 +1039,7 @@ def describe_annotated_dictation(
     """
     if not image_bytes:
         return "", False
-    if not cfg.get("annotate_use_opencode_vision", True):
+    if not cfg.get("annotate_use_opencode_vision", False):
         return "", False
     if cancel_evt is not None and cancel_evt.is_set():
         return "", False

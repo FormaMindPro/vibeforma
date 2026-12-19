@@ -87,7 +87,18 @@ class ServiceHost:
 
         def on_hotkey_release(self) -> None: ...
 
-        def start_annotated_dictation(self) -> None: ...
+        def start_annotated_dictation(
+            self, *, target_hwnd: int | None = None, on_done: Any = None
+        ) -> None: ...
+
+        def begin_annotated_capture(
+            self,
+            picked: dict[str, Any],
+            *,
+            target_hwnd: int | None = None,
+            window_title: str = "",
+            process_name: str = "",
+        ) -> None: ...
 
         def shutdown(self) -> None: ...
 

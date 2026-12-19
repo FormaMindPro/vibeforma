@@ -1,3 +1,37 @@
+## 0.6.4 — 2026-12-19
+
+### Added
+- **Two-step multi-monitor screenshot & drawing workflow (`app/annotate.py`).**
+  Step 1 opens a per-monitor selector across every display in native 1:1
+  resolution (Per-Monitor DPI v2); drag to crop a region or click to capture the
+  whole monitor. Step 2 opens a focused drawing editor on the cropped shot with
+  freehand pen (`1`), highlight boxes (`2`), vector arrows (`3`), numbered points
+  (`4`), 4 colors, `Ctrl+Z` undo, and clear.
+- **Clipboard image paste (`CF_DIB`, zero disk clutter).** New default
+  `annotate_output = "clipboard"` copies the annotated image via Win32 `CF_DIB`
+  and pastes it with layout-independent `Ctrl+VK_V` directly ahead of your
+  transcribed text (`app/insert.py`). File mode (`annotate_output = "file"`)
+  keeps automatic dual pruning (`annotate_max_files = 50` and
+  `annotate_max_age_days = 7`).
+- **HUD panel vector pencil button (`app/hud.py`).** Crisp DPI-scaled `tk.Canvas`
+  pencil icon next to the mic button with hover highlight, plus wider header
+  (`W = 416`) so the ready status and hotkey never clip.
+- **Four Hex-inspired OpenCode V2 features (`app/opencode_client.py`).**
+  - *Short dictations fast* (`opencode_min_words = 5`, `0` = always rewrite)
+  - *Voice rewrite trigger* (`opencode_voice_rewrite = True`, e.g. trailing
+    `rewrite this ...` / `перепиши это ...`, bypassing `opencode_min_words`)
+  - *Agent prompt mode* (`opencode_mode`: `"cleanup"` | `"agent_prompt"`,
+    overridable per app profile)
+  - *Style guide file* (`opencode_style_file`, bounded 16 KB local `.md`/`.txt`)
+
+### Fixed
+- **Cross-thread Tkinter `pyimage` crash.** Opening the annotation editor from
+  the panel, tray, or hotkey now routes to the HUD's main Tk thread as a modal
+  `Toplevel` with explicit `master=root` on `ImageTk.PhotoImage`.
+- **Clean default annotation output.** `annotate_use_opencode_vision` now
+  defaults to `False` so clipboard mode pastes strictly the screenshot and your
+  text with no extra latency or generated image description.
+
 ## 0.6.3 — 2026-12-19
 
 ### Fixed

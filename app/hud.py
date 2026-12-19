@@ -74,7 +74,7 @@ VAD_SPEECH_P = 0.5
 VAD_LIT = "#3FA34D"     # the bar's green: the mic is carrying speech
 VAD_OFF = "#3A4048"     # the row's grey: silence, or no take running
 
-W = 380
+W = 416
 BASE_TEXT_LINES = 4
 DRAFT_MIN_LINES = 6   # a draft is read and edited, not glanced at: never a tiny panel
 MAX_TEXT_LINES = 12
@@ -506,6 +506,37 @@ class Hud:
                             bg=BG, cursor="hand2")
         self.mic.pack(side="left", padx=(px(4), 0))
         self.mic.bind("<Button-1>", lambda e: self._on_mic())
+        self._shot_color = FG
+        pen_s = px(20)
+        self.shot_btn = tk.Canvas(
+            top, width=pen_s, height=pen_s, bg=BG,
+            highlightthickness=0, cursor="hand2",
+        )
+        # Centered diagonal vector pencil (crisp at every DPI, no emoji box).
+        p = lambda v: v * pen_s / 20.0  # noqa: E731 - local scaled coord helper
+        self.shot_btn.create_polygon(
+            p(3.5), p(16.5),
+            p(5.2), p(11.8),
+            p(13.6), p(3.4),
+            p(16.6), p(6.4),
+            p(8.2), p(14.8),
+            fill="", outline=FG, width=max(1.4, p(1.5)), joinstyle="round",
+            tags=("pen_outline",),
+        )
+        # Eraser cap band
+        self.shot_btn.create_line(
+            p(11.9), p(5.1), p(14.9), p(8.1),
+            fill=FG, width=max(1.2, p(1.3)), tags=("pen_line",),
+        )
+        # Tip fill
+        self.shot_btn.create_polygon(
+            p(3.5), p(16.5), p(4.5), p(13.3), p(6.7), p(15.5),
+            fill=FG, outline="", tags=("pen_line",),
+        )
+        self.shot_btn.pack(side="left", padx=(px(4), 0))
+        self.shot_btn.bind("<Button-1>", lambda e: self._on_annotate())
+        self.shot_btn.bind("<Enter>", lambda e: self._paint_shot_icon("#FFFFFF"))
+        self.shot_btn.bind("<Leave>", lambda e: self._paint_shot_icon(self._shot_color))
         self.dot = tk.Canvas(top, width=px(14), height=px(14), bg=BG,
                              highlightthickness=0)
         self.dot.pack(side="left", padx=(px(6), px(4)))
@@ -792,12 +823,75 @@ class Hud:
             self.root.focus_force()
         threading.Thread(target=self.svc.on_panel_mic, daemon=True).start()
 
+    def _on_annotate(self, target_hwnd=None):
+        """Screenshot button: hide panel briefly, open editor on Tk thread, dictate."""
+        if getattr(self, "_annotate_open", False):
+            return
+        if self.state.get("state") == "recording":
+            threading.Thread(target=self.svc.start_annotated_dictation, daemon=True).start()
+            return
+        self._annotate_open = True
+        chosen_hwnd = (
+            target_hwnd if target_hwnd is not None else self._last_foreign_hwnd
+        )
+        with contextlib.suppress(Exception):
+            self.root.withdraw()
+            self.root.update_idletasks()
+        self.root.after(180, lambda: self._open_annotate_overlay(chosen_hwnd))
+
+    def _open_annotate_overlay(self, chosen_hwnd):
+        try:
+            import annotate as annotate_mod
+            import insert as insert_mod
+
+            if not chosen_hwnd:
+                fh = insert_mod.get_foreground_hwnd()
+                if fh and not insert_mod.is_own_window(fh):
+                    chosen_hwnd = fh
+            own_target = (not chosen_hwnd) or bool(insert_mod.is_own_window(chosen_hwnd))
+            window_title = "" if own_target else str(insert_mod.window_title(chosen_hwnd) or "")
+            process_name = (
+                "" if own_target else str(insert_mod.window_process_name(chosen_hwnd) or "")
+            )
+            shot = None
+            picked = annotate_mod.run_interactive_overlay(shot, parent=self.root)
+        except Exception as exc:
+            self.log.exception("Annotate overlay failed: %s", exc)
+            picked = None
+            own_target = True
+            window_title = ""
+            process_name = ""
+            if getattr(self.svc, "tray", None):
+                self.svc.tray.notify(self.svc.tr("notify.annotate_failed", error=str(exc)))
+        finally:
+            self._annotate_open = False
+            with contextlib.suppress(Exception):
+                self.root.deiconify()
+                self.root.lift()
+        if picked is None:
+            return
+        threading.Thread(
+            target=self.svc.begin_annotated_capture,
+            kwargs={
+                "picked": picked,
+                "target_hwnd": None if own_target else chosen_hwnd,
+                "window_title": window_title,
+                "process_name": process_name,
+            },
+            daemon=True,
+        ).start()
+
     def _browse_history(self, step):
         """Arrows in the header: -1 older, +1 newer saved dictation."""
         with contextlib.suppress(Exception):
             self.root.focus_force()
         threading.Thread(target=self.svc.browse_history, args=(step,),
                          daemon=True).start()
+
+    def _paint_shot_icon(self, color):
+        with contextlib.suppress(Exception):
+            self.shot_btn.itemconfigure("pen_outline", outline=color)
+            self.shot_btn.itemconfigure("pen_line", fill=color)
 
     def _sync_mic(self, key):
         if key == "recording":
@@ -810,6 +904,14 @@ class Hud:
             self.mic.configure(text=text)
         if str(self.mic.cget("fg")) != color:
             self.mic.configure(fg=color)
+        if hasattr(self, "shot_btn"):
+            shot_color = (
+                DIM if key in ("processing", "loading", "updating", "recording")
+                else FG
+            )
+            if getattr(self, "_shot_color", None) != shot_color:
+                self._shot_color = shot_color
+                self._paint_shot_icon(shot_color)
 
     def _track_foreign_window(self):
         """Remember the last window that is not ours: the insert target."""
@@ -1384,6 +1486,10 @@ class Hud:
             if self.state.get("open_onboarding"):
                 self.state["open_onboarding"] = False
                 self._open_onboarding_window()
+            if self.state.get("open_annotate"):
+                self.state["open_annotate"] = False
+                target_h = self.state.pop("annotate_target_hwnd", None)
+                self._on_annotate(target_hwnd=target_h)
             self._apply_alpha()
             st = dict(self.state)
             self._sync_file_panel(st)
