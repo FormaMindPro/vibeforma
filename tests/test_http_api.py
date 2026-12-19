@@ -2283,3 +2283,44 @@ def test_location_files_never_carry_a_token(tmp_path, monkeypatch):
         assert "token" not in data
         assert secret not in text
 
+
+def test_whisper_installed_accepts_external_asr_with_empty_model():
+    from vibeforma import api_engines
+
+    assert api_engines.whisper_installed(
+        {"model": "", "external_asr_url": "http://127.0.0.1:3900"}) is True
+    assert api_engines.whisper_installed(
+        {"model": "", "external_asr_url": ""}) is False
+
+
+def test_pinned_gigaam_v1_uses_pinned_engine_not_active_whisper(
+        channel_server, service, monkeypatch):
+    from vibeforma import api_engines
+
+    gigaam = service.acquire("gigaam", "v4_rnnt")
+    service.cfg["engine"] = "whisper"
+    monkeypatch.setattr(
+        api_engines.ApiEngines, "transcribe",
+        lambda *_a, **_k: (_ for _ in ()).throw(
+            AssertionError("active-engine fallback must not be called")),
+    )
+    body, ctype = _multipart({"file": ("a.wav", b"RIFF")})
+    status, payload = _post(channel_server,
+                            path="/gigaam/v1/audio/transcriptions",
+                            body=body, content_type=ctype)
+    assert status == 200, payload
+    assert json.loads(payload) == {"text": "gigaam"}
+    assert gigaam.calls != []
+
+
+def test_is_current_device_false_when_config_empty():
+    from vibeforma.actions import HistoryActions
+
+    class _Host(HistoryActions):
+        def __init__(self, cfg):
+            self.cfg = cfg
+
+    assert _Host({"input_device": ""}).is_current_device("Mic 1") is False
+    assert _Host({"input_device": "   "}).is_current_device("Mic 1") is False
+    assert _Host({"input_device": "mic"}).is_current_device("Mic 1") is True
+

@@ -25,7 +25,6 @@ restored from a backup. Every step and error tail goes to install.log in
 %LOCALAPPDATA%\\VibeForma\\logs (override with --log).
 """
 import argparse
-import json
 import os
 import shutil
 import subprocess  # noqa: F401 - tests patch install.subprocess
@@ -82,9 +81,11 @@ from install_env import (
     ask_console,
     check_arch,
     check_disk,
+    check_not_running,
     check_python_version,
     check_windows,
     check_writable,
+    choice_from_config,
     choose_setup,
     choose_target,
     default_choice,
@@ -190,24 +191,8 @@ def run(args, log):
         return 1
     if choice is None:
         # no explicit flag: the config keeps its model, the wizard asks
-        choice = {}
-        cfg_path = os.path.join(target, "config.json")
-        configured = None
-        if os.path.exists(cfg_path):
-            try:
-                with open(cfg_path, encoding="utf-8") as f:
-                    configured = json.load(f).get("model")
-            except (OSError, ValueError):
-                configured = None
-            if configured in MODELS:
-                log.write(f"Existing config found - model {configured}")
-                choice = {"models": [configured], "model": configured, "gigaam_model": "", "language": ""}
-            elif configured and not args.dry_run and model_is_local(configured):
-                # a CT2 folder or a cached repo id: keep it, and neither
-                # download the catalog default nor reserve space for it
-                log.write(f"Existing config found - local model {configured}")
-                local_model = True
-                choice = {"models": [], "model": configured, "gigaam_model": "", "language": ""}
+        choice, local_model = choice_from_config(
+            target, args.dry_run, log, local_checker=model_is_local)
         if not choice and not args.dry_run:
             choice = choose_setup(log, device, language)
             if choice is None:
@@ -236,6 +221,14 @@ def run(args, log):
                 f"the target {target} is protected ({reason}); choose a normal folder "
                 "such as the default")
         state = target_state(target)
+        if state == "existing" and not args.dry_run:
+            raw_parent = os.environ.get(
+                "VIBEFORMA_UPDATE_PARENT_PID", "").strip()
+            try:
+                allow_pid = int(raw_parent) if raw_parent else 0
+            except ValueError:
+                allow_pid = 0
+            check_not_running(target, ignore_pid=max(0, allow_pid))
         if models:
             # the disk gate sizes the whole download before the first write
             check_disk(target, models)

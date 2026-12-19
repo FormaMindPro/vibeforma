@@ -151,8 +151,15 @@ def _download_tokenizer(model_name: str, download_root: str) -> Optional[str]:
 
 
 def hash_path(ckpt_path: str) -> str:
-    """Calculate binary file hash for checksum"""
-    return hashlib.md5(open(ckpt_path, "rb").read()).hexdigest()
+    """Calculate binary file hash for checksum."""
+    digest = hashlib.md5()
+    with open(ckpt_path, "rb") as fh:
+        while True:
+            chunk = fh.read(4 * 1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _apply_flash_policy(cfg, use_flash: Optional[bool], device_obj: torch.device):

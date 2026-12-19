@@ -54,6 +54,26 @@ if sys.platform == "win32":
     _user32.GetAncestor.restype = ctypes.c_void_p
     _user32.SetWindowRgn.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
                                      ctypes.c_bool]
+    if hasattr(_user32, "GetWindowLongPtrW"):
+        _user32.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        _user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+    if hasattr(_user32, "SetWindowLongPtrW"):
+        _user32.SetWindowLongPtrW.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+        _user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+    if hasattr(_user32, "GetWindowLongW"):
+        _user32.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        _user32.GetWindowLongW.restype = ctypes.c_long
+    if hasattr(_user32, "SetWindowLongW"):
+        _user32.SetWindowLongW.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_long]
+        _user32.SetWindowLongW.restype = ctypes.c_long
+    _user32.SetWindowPos.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ctypes.c_uint,
+    ]
+    _user32.SetWindowPos.restype = ctypes.c_bool
     _dwmapi.DwmSetWindowAttribute.argtypes = [ctypes.c_void_p, ctypes.c_uint,
                                               ctypes.c_void_p, ctypes.c_uint]
     _gdi32.CreateRoundRectRgn.restype = ctypes.c_void_p
@@ -223,3 +243,46 @@ def hide_from_taskbar(win) -> bool:
 def show_in_taskbar(win) -> bool:
     """Ensure a Toplevel window appears in the Windows taskbar (WS_EX_APPWINDOW)."""
     return _set_ex_style(win, _WS_EX_APPWINDOW, _WS_EX_TOOLWINDOW)
+
+
+def monitor_work_area(win) -> tuple[int, int, int, int]:
+    """Return ``(left, top, right, bottom)`` work area for the window's monitor."""
+    if sys.platform == "win32":
+        try:
+            from ctypes import wintypes
+
+            class _RECT(ctypes.Structure):
+                _fields_ = [
+                    ("left", ctypes.c_long),
+                    ("top", ctypes.c_long),
+                    ("right", ctypes.c_long),
+                    ("bottom", ctypes.c_long),
+                ]
+
+            class _MONITORINFO(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.DWORD),
+                    ("rcMonitor", _RECT),
+                    ("rcWork", _RECT),
+                    ("dwFlags", wintypes.DWORD),
+                ]
+
+            hwnd = _hwnd(win)
+            _user32.MonitorFromWindow.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+            _user32.MonitorFromWindow.restype = ctypes.c_void_p
+            _user32.GetMonitorInfoW.argtypes = [
+                ctypes.c_void_p, ctypes.POINTER(_MONITORINFO)]
+            _user32.GetMonitorInfoW.restype = wintypes.BOOL
+            hmon = _user32.MonitorFromWindow(ctypes.c_void_p(hwnd), 2)
+            if hmon:
+                info = _MONITORINFO()
+                info.cbSize = ctypes.sizeof(_MONITORINFO)
+                if _user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+                    r = info.rcWork
+                    return (int(r.left), int(r.top), int(r.right), int(r.bottom))
+        except Exception:  # noqa: BLE001, S110 - fall back to Tk primary screen size
+            pass
+    try:
+        return (0, 0, int(win.winfo_screenwidth()), int(win.winfo_screenheight()))
+    except Exception:  # noqa: BLE001 - safe fallback
+        return (0, 0, 1920, 1080)

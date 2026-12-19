@@ -591,3 +591,34 @@ def test_short_dictations_fast_voice_rewrite_mode_and_style(tmp_path: Path) -> N
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_extract_assistant_text_stops_on_empty_completed_message() -> None:
+    parsed = {
+        "data": [
+            {
+                "id": "msg_empty",
+                "type": "assistant",
+                "time": {"completed": 1700000002000},
+                "content": [],
+            }
+        ]
+    }
+    assert opencode_client._extract_assistant_text(parsed) == ""
+    pending = {
+        "data": [
+            {
+                "id": "msg_old",
+                "type": "assistant",
+                "time": {"completed": 1700000001000},
+                "content": [{"type": "text", "text": "old"}],
+            },
+            {
+                "id": "msg_new",
+                "type": "assistant",
+                "time": {},
+                "content": [],
+            },
+        ]
+    }
+    assert opencode_client._extract_assistant_text(pending) is None

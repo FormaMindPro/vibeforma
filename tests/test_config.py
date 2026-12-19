@@ -168,3 +168,30 @@ def test_concurrent_saves_publish_whole_documents(config_path, monkeypatch):
     assert str(config_path) + ".tmp" not in names
     assert json.loads(config_path.read_text(encoding="utf-8")) in snapshots
     assert not list(config_path.parent.glob("config.json.*.tmp"))
+
+
+def test_app_profile_preserves_and_validates_opencode_fields():
+    profiles = config.normalize_app_profiles([
+        {
+            "name": "Editor",
+            "process": "code.exe",
+            "opencode_enabled": False,
+            "opencode_model": "  provider/model  ",
+            "opencode_mode": "AGENT_PROMPT",
+            "opencode_prompt": "  Be terse  ",
+            "opencode_style_file": "  C:\\style.md  ",
+        },
+        {
+            "name": "Invalid",
+            "process": "notepad.exe",
+            "opencode_enabled": "yes",
+            "opencode_mode": "unknown_mode",
+        },
+    ])
+    assert profiles[0]["opencode_enabled"] is False
+    assert profiles[0]["opencode_model"] == "provider/model"
+    assert profiles[0]["opencode_mode"] == "agent_prompt"
+    assert profiles[0]["opencode_prompt"] == "Be terse"
+    assert profiles[0]["opencode_style_file"] == "C:\\style.md"
+    assert "opencode_enabled" not in profiles[1]
+    assert "opencode_mode" not in profiles[1]

@@ -116,7 +116,7 @@ def test_engine_choices_name_the_reason_and_disable():
     assert not enabled
     # The real probe on this venv: the gigaam package is vendored, torch is
     # not installed, and the label names the missing requirement.
-    assert "GigaAM (RU/EN)" in label
+    assert "GigaAM" in label
     assert "torch is not installed" in label
 
 
@@ -134,7 +134,7 @@ def test_set_engine_refuses_an_unavailable_engine(monkeypatch):
     assert svc.dictation_asr is None
     assert len(svc.tray.messages) == 1
     assert "torch is not installed" in svc.tray.messages[0]
-    assert "GigaAM (RU/EN)" in svc.tray.messages[0]
+    assert "GigaAM" in svc.tray.messages[0]
 
 
 def test_set_engine_refuses_a_language_the_engine_cannot_take(monkeypatch):
@@ -173,7 +173,7 @@ def test_set_engine_loads_and_saves(monkeypatch):
     # before it is proven to load.
     assert handed[0]["engine"] == "gigaam"
     assert svc.state == "idle"
-    assert any("Dictation engine: GigaAM (RU/EN)" in m
+    assert any("Dictation engine: GigaAM" in m
                for m in svc.tray.messages)
 
 

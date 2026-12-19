@@ -153,8 +153,8 @@ $extract = Join-Path $tmp "extract"
 if (Test-Path -LiteralPath $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
 [System.IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $extract)
-$src = Get-ChildItem -Path $extract -Directory |
-    Where-Object { Test-Path (Join-Path $_.FullName "install.py") } |
+$src = Get-ChildItem -LiteralPath $extract -Directory |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "install.py") } |
     Select-Object -First 1
 if (-not $src) {
     Write-Host "[X] install.py not found in the downloaded archive."
@@ -164,7 +164,7 @@ $srcPath = $src.FullName
 
 # -- run the real installer ------------------------------------------------------
 Write-Step "Running install.py from $srcPath"
-Push-Location $srcPath
+Push-Location -LiteralPath $srcPath
 $installArgs = @("install.py")
 if ($Model -ne "") { $installArgs += @("--model", $Model) }
 if ($Target -ne "") { $installArgs += @("--target", $Target) }
@@ -176,7 +176,7 @@ $rc = $LASTEXITCODE
 Pop-Location
 
 if ($rc -eq 0) {
-    Remove-Item -Path $tmp -Recurse -Force
+    Remove-Item -LiteralPath $tmp -Recurse -Force
     Write-Host ""
     if ($DryRun) {
         Write-Host "Dry run complete - nothing was installed."

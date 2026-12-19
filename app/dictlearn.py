@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import threading
+import uuid
 
 import dictionary
 from config import DATA_DIR
@@ -71,12 +72,27 @@ def _count(value):
         return 1
 
 
+_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS = {}
+
+
+def _path_lock(path):
+    """Process-wide lock shared by all Corrections instances on one file."""
+    key = os.path.normcase(os.path.abspath(str(path)))
+    with _LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _PATH_LOCKS[key] = lock
+        return lock
+
+
 class Corrections:
     """Thread-safe local store of repeated pairs; a broken file reads empty."""
 
     def __init__(self, path=None):
         self.path = path or corrections_path()
-        self._lock = threading.Lock()
+        self._lock = _path_lock(self.path)
 
     def add(self, from_text, to_text):
         """Count one replacement; returns its new count or 0 when not stored."""
@@ -101,7 +117,7 @@ class Corrections:
                 rows.append({"from": src, "to": dst, "count": 1})
             if not self._write(rows):
                 logging.getLogger("dictation").warning(
-                    "corrections: the pair %r -> %r was not stored", src, dst)
+                    "corrections: failed to persist a pair to %s", self.path)
                 return 0
             for row in rows:
                 if (row["from"].casefold(), row["to"].casefold()) == key:
@@ -146,7 +162,7 @@ class Corrections:
 
     def _write(self, rows):
         """True when the rows reached the file; a failed write is reported."""
-        tmp = self.path + ".tmp"
+        tmp = f"{self.path}.{uuid.uuid4().hex}.tmp"
         try:
             folder = os.path.dirname(self.path)
             if folder:

@@ -107,7 +107,9 @@ class HistoryActions(ServiceHost):
         return list(device_names())
 
     def is_current_device(self, name: str) -> bool:
-        current = str(self.cfg.get("input_device") or "").lower()
+        current = str(self.cfg.get("input_device") or "").strip().lower()
+        if not current:
+            return False
         return name.lower().find(current) >= 0
 
     def set_device_by_name(self, name: str) -> None:

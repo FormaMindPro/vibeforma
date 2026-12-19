@@ -62,6 +62,18 @@ SUBTITLE_STOP_MAX_WORDS = 12
 # swap of ``self.recorder`` in start, stop and cancel, never across a device
 # open or a join, so it cannot slow a take down.
 _RECORDER_LOCK = threading.Lock()
+_CONTEXT_INIT_LOCK = threading.Lock()
+
+
+def _service_context_lock(svc: Any) -> threading.RLock:
+    lock = getattr(svc, "_context_lock", None)
+    if lock is None:
+        with _CONTEXT_INIT_LOCK:
+            lock = getattr(svc, "_context_lock", None)
+            if lock is None:
+                lock = threading.RLock()
+                svc._context_lock = lock
+    return lock
 
 
 def _bare_word(word: str) -> str:
@@ -374,6 +386,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         self.engine_slot: dict[str, Any] = {}
         self._engine_slot_model: dict[str, str] = {}
         self._engine_slot_lock = threading.RLock()
+        self._context_lock = threading.RLock()
         self.vad = None
         self.recorder = None
         self.http_server = None
@@ -1035,24 +1048,28 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         # The take's own engine, not a permanent Whisper: a caller
         # that names none means the engine dictation answers on now.
         engine = engine if engine is not None else self.dictation_engine()
-        base = getattr(engine, "cfg", None) if engine is not None else None
-        if engine is None or not isinstance(base, dict):
+        if engine is None:
             yield
             return
-        profile = self._app_profile()
-        profile_entries = profile.get("dictionary") if profile else None
-        if not extra and not profile_entries:
-            yield
-            return
-        call = {**base, "hotwords": _join_hotwords(base.get("hotwords"), extra)}
-        if profile_entries:
-            call["dictionary"] = dictionary.merge(base.get("dictionary"),
-                                                  profile_entries)
-        engine.cfg = call
-        try:
-            yield
-        finally:
-            engine.cfg = base
+        with _service_context_lock(self):
+            base = getattr(engine, "cfg", None)
+            if not isinstance(base, dict):
+                yield
+                return
+            profile = self._app_profile()
+            profile_entries = profile.get("dictionary") if profile else None
+            if not extra and not profile_entries:
+                yield
+                return
+            call = {**base, "hotwords": _join_hotwords(base.get("hotwords"), extra)}
+            if profile_entries:
+                call["dictionary"] = dictionary.merge(base.get("dictionary"),
+                                                      profile_entries)
+            engine.cfg = call
+            try:
+                yield
+            finally:
+                engine.cfg = base
 
     def _make_recorder(self) -> Any:
         import audio as audio_mod
@@ -1241,8 +1258,11 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                 engine.load()
             self.engine_slot[wanted] = engine
             self._engine_slot_model[wanted] = model
-            if wanted == engine_catalog.WHISPER and \
-                    model == str(self.cfg.get("model") or "").strip():
+            ext_url = str(self.cfg.get("external_asr_url") or "").strip()
+            cfg_model = str(self.cfg.get("model") or "").strip()
+            if wanted == engine_catalog.WHISPER and (
+                    model == cfg_model
+                    or (model == "external" and bool(ext_url))):
                 # The service's holder mirrors the slot: the config's model
                 # is back in self.asr as the very object the slot took,
                 # otherwise the readiness guards would see None for good.
@@ -2840,13 +2860,16 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
     def _file_warning_text(self, job: Any) -> str:
         """The honest line for options the job's engine does not have.
 
-        Word timestamps belong to Whisper; a GigaAM job says so instead of
-        pretending, and the subtitles still come out by cues.
+        Word timestamps and initial prompts may not apply to every engine;
+        name each limitation honestly instead of hiding it.
         """
         warnings = list(getattr(job, "warnings", []) or [])
+        parts: list[str] = []
         if "word_timestamps_unavailable" in warnings:
-            return self.tr("file_mode.word_timestamps_unavailable")
-        return ""
+            parts.append(self.tr("file_mode.word_timestamps_unavailable"))
+        if "prompt_unavailable" in warnings:
+            parts.append(self.tr("file_mode.prompt_unavailable"))
+        return " \u00b7 ".join(parts)
 
     def _on_file_event(self, job: Any) -> None:
         """One live view for the HUD and the tray, never the transcript text."""
@@ -3355,16 +3378,21 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                 self._load_without_whisper()
                 return
             try:
-                import asr as asr_mod
                 from faster_whisper.vad import get_vad_model
-                self.asr = asr_mod.ASR(self.cfg, self.log)
-                self.asr.load()
-                self.log.info("Loading Silero VAD…")
+                ext_url = str(self.cfg.get("external_asr_url") or "").strip()
+                whisper_cfg = {**self.cfg, "engine": engine_catalog.WHISPER}
+                whisper_engine, _reason = engine_catalog.create(
+                    whisper_cfg, self.log)
+                whisper_engine.load()
+                self.asr = whisper_engine
+                self.log.info("Loading Silero VAD\u2026")
                 self.vad = get_vad_model()
-                self.log.info("Warm-up (short empty transcription)…")
-                import numpy as np
-                self.asr.transcribe(np.zeros((16000,), dtype=np.float32))
-                self.log.info("Warm-up done — service ready")
+                if not ext_url:
+                    self.log.info("Warm-up (short empty transcription)\u2026")
+                    import numpy as np
+                    whisper_engine.transcribe(
+                        np.zeros((16000,), dtype=np.float32))
+                    self.log.info("Warm-up done \u2014 service ready")
                 # The optional dictation engine: files and the
                 # model manager keep the Whisper one whatever dictation runs
                 # on, while the HTTP API chooses per request; a
@@ -3372,8 +3400,12 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                 # costs the ready state.
                 self.dictation_asr = self.asr
                 # The service's own Whisper joins the slot when it is the
-                # config's model: one holder, and /capabilities reads truth.
-                whisper_model = str(self.cfg.get("model") or "").strip()
+                # config's model (or "external" for external ASR): one holder,
+                # and /capabilities reads truth.
+                whisper_model = (
+                    str(self.cfg.get("model") or "").strip()
+                    or ("external" if ext_url else "")
+                )
                 if whisper_model and str(getattr(
                         self.asr, "model_name", "") or "") == whisper_model:
                     self.engine_slot[engine_catalog.WHISPER] = self.asr
@@ -3428,6 +3460,16 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             self.recorder = None
             with contextlib.suppress(Exception):
                 recorder.stop()
+        with contextlib.suppress(Exception):
+            if getattr(self, "_meeting_session", None) is not None:
+                self.stop_meeting()
+        http_server = getattr(self, "http_server", None)
+        if http_server is not None:
+            self.http_server = None
+            with contextlib.suppress(Exception):
+                http_server.shutdown()
+            with contextlib.suppress(Exception):
+                http_server.server_close()
         if self.pipe is not None:
             with contextlib.suppress(Exception):
                 self.pipe.stop()

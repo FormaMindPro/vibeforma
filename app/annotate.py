@@ -116,6 +116,19 @@ def list_monitors() -> list[tuple[int, int, int, int, bool]]:
                 wintypes.LPARAM,
             )
 
+            user32.GetMonitorInfoW.argtypes = [
+                wintypes.HMONITOR,
+                ctypes.POINTER(_MONITORINFO),
+            ]
+            user32.GetMonitorInfoW.restype = wintypes.BOOL
+            user32.EnumDisplayMonitors.argtypes = [
+                wintypes.HDC,
+                ctypes.POINTER(_RECT),
+                cb_proto,
+                wintypes.LPARAM,
+            ]
+            user32.EnumDisplayMonitors.restype = wintypes.BOOL
+
             def _cb(hmon: Any, _hdc: Any, _lprect: Any, _lparam: Any) -> int:
                 info = _MONITORINFO()
                 info.cbSize = ctypes.sizeof(_MONITORINFO)
@@ -770,15 +783,6 @@ def run_interactive_overlay(
         canvas.create_image(0, 0, anchor="nw", image=photo)
         canvas._photo = photo  # type: ignore[attr-defined]
 
-        root.update_idletasks()
-        bar_h = max(40, int(bar.winfo_reqheight()))
-        bar_w = int(bar.winfo_reqwidth())
-        win_w = max(disp_w, bar_w)
-        win_h = disp_h + bar_h
-        pos_x = ml + max(0, (mon_w - win_w) // 2)
-        pos_y = mt + max(0, (mon_h - win_h) // 2)
-        root.geometry(f"{win_w}x{win_h}+{pos_x}+{pos_y}")
-
         state: dict[str, Any] = {
             "tool": "pen",
             "color": TOOLBAR_COLORS[0][0],
@@ -802,6 +806,13 @@ def run_interactive_overlay(
         color_buttons: dict[str, tk.Button] = {}
 
         def _select_tool(name: str) -> None:
+            if state["start"] is not None:
+                state["start"] = None
+                for cid in state["active_ids"]:
+                    canvas.delete(cid)
+                state["active_ids"] = []
+                state["stroke_pts"] = []
+                state["stroke_img_pts"] = []
             state["tool"] = name
             for key, btn in tool_buttons.items():
                 btn.configure(
@@ -902,6 +913,15 @@ def run_interactive_overlay(
         _select_tool("pen")
         _select_color(TOOLBAR_COLORS[0][0])
 
+        root.update_idletasks()
+        bar_h = max(40, int(bar.winfo_reqheight()))
+        bar_w = int(bar.winfo_reqwidth())
+        win_w = max(disp_w, bar_w)
+        win_h = disp_h + bar_h
+        pos_x = ml + max(0, (mon_w - win_w) // 2)
+        pos_y = mt + max(0, (mon_h - win_h) // 2)
+        root.geometry(f"{win_w}x{win_h}+{pos_x}+{pos_y}")
+
         def _clear_active() -> None:
             for cid in state["active_ids"]:
                 canvas.delete(cid)
@@ -923,6 +943,8 @@ def run_interactive_overlay(
             color = state["color"]
             tool = state["tool"]
             if tool == "pen":
+                if not state["stroke_pts"]:
+                    return
                 last_x, last_y = state["stroke_pts"][-1]
                 if abs(cx - last_x) + abs(cy - last_y) < 2:
                     return

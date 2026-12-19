@@ -1126,7 +1126,8 @@ def test_file_panel_bar_moves_while_running_has_no_percent(monkeypatch):
 
 # -- 7. a Whisper-less install: the folder mode refuses by name ------------
 
-WHISPER_REFUSAL = "File mode is unavailable: the Whisper model is not installed"
+WHISPER_REFUSAL = ("File mode is unavailable: neither a Whisper model "
+                   "nor a GigaAM checkpoint is installed")
 
 
 class _NoticeTray:

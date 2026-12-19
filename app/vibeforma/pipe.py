@@ -30,6 +30,7 @@ PIPE_ACCESS_DUPLEX = 0x00000003
 PIPE_TYPE_BYTE = 0x00000000
 PIPE_READMODE_BYTE = 0x00000000
 PIPE_WAIT = 0x00000000
+PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
 PIPE_UNLIMITED_INSTANCES = 255
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 GENERIC_READ = 0x80000000
@@ -73,6 +74,8 @@ def _kernel32() -> Any:
     lib.CreateFileW.restype = wintypes.HANDLE
     lib.CloseHandle.argtypes = [wintypes.HANDLE]
     lib.CloseHandle.restype = wintypes.BOOL
+    lib.LocalFree.argtypes = [ctypes.c_void_p]
+    lib.LocalFree.restype = ctypes.c_void_p
     return lib
 
 
@@ -190,33 +193,44 @@ class PipeServer:
     def _accept_loop(self) -> None:
         kernel = _kernel32()
         descriptor = _owner_only_security()
-        while self._running:
-            attrs = _SecurityAttributes(ctypes.sizeof(_SecurityAttributes),
-                                        descriptor, False)
-            handle = kernel.CreateNamedPipeW(
-                self.name, PIPE_ACCESS_DUPLEX,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                PIPE_UNLIMITED_INSTANCES, PIPE_BUFFER, PIPE_BUFFER, 0,
-                ctypes.byref(attrs))
-            if handle == INVALID_HANDLE_VALUE or not handle:
-                self._log("warning", "Pipe: CreateNamedPipe failed (%s)",
-                          ctypes.get_last_error())
-                self._listening = False
-                self._ready.set()
-                break
-            self._current = handle
-            self._listening = True
+        if not descriptor.value:
+            self._log("error", "Pipe: owner-only security descriptor failed (%s)",
+                      ctypes.get_last_error())
+            self._listening = False
             self._ready.set()
-            connected = kernel.ConnectNamedPipe(handle, None)
-            if not connected and ctypes.get_last_error() != ERROR_PIPE_CONNECTED:
-                kernel.CloseHandle(handle)
-                self._current = 0
-                if not self._running:
+            self._running = False
+            return
+        try:
+            while self._running:
+                attrs = _SecurityAttributes(ctypes.sizeof(_SecurityAttributes),
+                                            descriptor, False)
+                handle = kernel.CreateNamedPipeW(
+                    self.name, PIPE_ACCESS_DUPLEX,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT
+                    | PIPE_REJECT_REMOTE_CLIENTS,
+                    PIPE_UNLIMITED_INSTANCES, PIPE_BUFFER, PIPE_BUFFER, 0,
+                    ctypes.byref(attrs))
+                if handle == INVALID_HANDLE_VALUE or not handle:
+                    self._log("warning", "Pipe: CreateNamedPipe failed (%s)",
+                              ctypes.get_last_error())
+                    self._listening = False
+                    self._ready.set()
                     break
-                continue
-            threading.Thread(target=self._serve, args=(handle, kernel),
-                             daemon=True).start()
-            self._current = 0
+                self._current = handle
+                self._listening = True
+                self._ready.set()
+                connected = kernel.ConnectNamedPipe(handle, None)
+                if not connected and ctypes.get_last_error() != ERROR_PIPE_CONNECTED:
+                    kernel.CloseHandle(handle)
+                    self._current = 0
+                    if not self._running:
+                        break
+                    continue
+                threading.Thread(target=self._serve, args=(handle, kernel),
+                                 daemon=True).start()
+                self._current = 0
+        finally:
+            kernel.LocalFree(descriptor)
         self._running = False
 
     def _serve(self, handle: int, kernel: Any) -> None:

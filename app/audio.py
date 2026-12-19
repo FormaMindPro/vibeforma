@@ -492,6 +492,7 @@ class Recorder:
         a stale speech flag from the previous phrase must not close this one.
         """
         self._take_gen += 1
+        self._q = queue.Queue(maxsize=256)
         self._frames = []
         self._take_frames = []
         self._drained = False
@@ -651,6 +652,15 @@ class Recorder:
         # Close the take's generation before anything else: a partial thread
         # that outlives this stop() must never publish into the next take.
         self._take_gen += 1
+        if self._stream:
+            stream, self._stream = self._stream, None
+            # PortAudio raises a mix of errors on a dead stream; close() must
+            # run even when stop() raised, or the handle leaks and the device
+            # stays busy for every later take.
+            with contextlib.suppress(Exception):
+                stream.stop()
+            with contextlib.suppress(Exception):
+                stream.close()
         if self._system_rec is not None:
             # Closing the loopback recorder unblocks a pending record().
             with contextlib.suppress(Exception):
@@ -673,15 +683,6 @@ class Recorder:
                 "Chunk handoff unresolved after %.1f s: the final buffer "
                 "excludes the chunk still with the receiver",
                 CHUNK_HANDOFF_WAIT_S)
-        if self._stream:
-            stream, self._stream = self._stream, None
-            # PortAudio raises a mix of errors on a dead stream; close() must
-            # run even when stop() raised, or the handle leaks and the device
-            # stays busy for every later take.
-            with contextlib.suppress(Exception):
-                stream.stop()
-            with contextlib.suppress(Exception):
-                stream.close()
         # The capture thread has joined: the tail and the writer can close.
         self._flush_pending_to_writer()
         self._close_writer(remove_empty=True)
@@ -808,7 +809,7 @@ class Recorder:
             self._t_last_voice = time.monotonic()
             self._has_speech = True
         self._track_chunk(len(data), voiced)
-        self._maybe_partial(float(self.cfg.get("partial_every_s", 1.5)))
+        self._maybe_partial(_limit_number(self.cfg, "partial_every_s", 1.5))
         self._check_timeouts()
 
     def chunk_ready(self):

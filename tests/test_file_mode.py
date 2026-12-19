@@ -1140,7 +1140,7 @@ def test_pipe_client_without_a_service_reports_unavailable():
 def test_config_has_file_mode_limits_and_version():
     import config
 
-    assert config.VERSION == "0.6.8"
+    assert config.VERSION == "0.6.9"
     for key in ("file_roots", "file_max_mb", "file_max_s", "file_max_sync_s",
                 "job_keep_s", "file_word_timestamps"):
         assert key in config.DEFAULTS
@@ -2476,7 +2476,8 @@ def test_http_openai_verbose_json_ignores_case(server):
 # The reason string and its text are a contract for HTTP and
 # the file engine that lifts it, so they are named here as written.
 
-REFUSAL_TEXT = "File mode is unavailable: the Whisper model is not installed"
+REFUSAL_TEXT = ("File mode is unavailable: neither a Whisper model "
+                "nor a GigaAM checkpoint is installed")
 
 
 class _NoticeTray:
@@ -2590,5 +2591,5 @@ def test_gigaam_only_cli_refusal_exits_one_and_names_the_cause():
             "event": "error", "ok": False, "code": 1,
             "reason": "whisper_not_installed", "error": REFUSAL_TEXT})
     assert code == 1
-    assert "the Whisper model is not installed" in err.getvalue()
+    assert "neither a Whisper model nor a GigaAM checkpoint is installed" in err.getvalue()
     assert "the model is loading" not in err.getvalue()

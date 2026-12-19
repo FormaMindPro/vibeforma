@@ -1121,6 +1121,26 @@ class ASR:
             return BATCH_SIZE_DEFAULT
         return max(1, min(BATCH_SIZE_MAX, size))
 
+    def _ensure_batched_locked(self):
+        """Build ``self._batched`` when missing; caller holds ``self._lock``."""
+        if BatchedInferencePipeline is None:
+            self._batch_error = "BatchedInferencePipeline is not available"
+            self.log.warning("Batched pipeline unavailable: %s; using the sequential path", self._batch_error)
+            return None
+        if self.model is None:
+            self._batch_error = "no model is loaded"
+            self.log.warning("Batched pipeline unavailable: %s; using the sequential path", self._batch_error)
+            return None
+        if self._batched is None:
+            try:
+                self._batched = BatchedInferencePipeline(self.model)
+            except Exception as exc:  # noqa: BLE001 - any failure means sequential
+                self._batch_error = str(exc) or type(exc).__name__
+                self.log.warning("Batched pipeline unavailable: %s; using the sequential path", exc)
+                return None
+            self._batch_error = None
+        return self._batched
+
     def _get_batched_pipeline(self):
         """One ``BatchedInferencePipeline`` on the loaded model; None if absent.
 
@@ -1129,24 +1149,8 @@ class ASR:
         never leave a pipeline on a deleted model); the batched pass itself
         runs under the same lock, so this is called before the block loop.
         """
-        if BatchedInferencePipeline is None:
-            self._batch_error = "BatchedInferencePipeline is not available"
-            self.log.warning("Batched pipeline unavailable: %s; using the sequential path", self._batch_error)
-            return None
         with self._lock:
-            if self.model is None:
-                self._batch_error = "no model is loaded"
-                self.log.warning("Batched pipeline unavailable: %s; using the sequential path", self._batch_error)
-                return None
-            if self._batched is None:
-                try:
-                    self._batched = BatchedInferencePipeline(self.model)
-                except Exception as exc:  # noqa: BLE001 - any failure means sequential
-                    self._batch_error = str(exc) or type(exc).__name__
-                    self.log.warning("Batched pipeline unavailable: %s; using the sequential path", exc)
-                    return None
-                self._batch_error = None
-            return self._batched
+            return self._ensure_batched_locked()
 
     def _transcribe_batched(self, audio: np.ndarray, language: str, *,
                             word_timestamps: bool,
@@ -1154,6 +1158,9 @@ class ASR:
                             temperature: float | None,
                             batch_size: int):
         """One batched pass over one ``FILE_CHUNK_S`` block.
+
+        Caller holds ``self._lock``. If a concurrent model switch cleared
+        ``self._batched``, the wrapper is rebuilt lazily here.
 
         The options are the same VAD, prompt and anti-hallucination guards as
         the sequential path; only the window scheduling differs. The wrapper
@@ -1163,6 +1170,11 @@ class ASR:
         the sequential path (``_threshold_failure``); the post-filter in
         ``emit`` remains the guard for invented text.
         """
+        pipeline = self._batched
+        if pipeline is None:
+            pipeline = self._ensure_batched_locked()
+        if pipeline is None:
+            raise RuntimeError(self._batch_error or "Batched pipeline unavailable")
         options: dict[str, Any] = {}
         if temperature is not None:
             options["temperature"] = float(temperature)
@@ -1172,7 +1184,7 @@ class ASR:
         hotwords = _hotwords(self.cfg, _token_counter(self.model))
         if hotwords:
             self.log.debug("ASR hotwords: %s", hotwords)
-        return self._batched.transcribe(
+        return pipeline.transcribe(
             audio,
             language=language,
             beam_size=5,
@@ -1248,12 +1260,15 @@ class ASR:
         of the first segment. A partial writes none of them.
         """
         entered = time.monotonic()
-        if partial and self._lock.locked():
-            # A preview must never queue ahead of a final: when the model is
-            # taken by a pass that matters, the stale preview is dropped and
-            # the next tick tries again.
-            return ""
-        with self._lock:
+        if partial:
+            if not self._lock.acquire(blocking=False):
+                # A preview must never queue ahead of a final: when the model is
+                # taken by a pass that matters, the stale preview is dropped and
+                # the next tick tries again.
+                return ""
+        else:
+            self._lock.acquire()
+        try:
             lock_wait = time.monotonic() - entered
             t0 = time.time()
             work = time.monotonic()
@@ -1301,6 +1316,8 @@ class ASR:
                     audio.shape[0] / 16000.0, time.time() - t0, info.language,
                 )
             return text
+        finally:
+            self._lock.release()
 
     def retranscribe(self, audio: np.ndarray) -> str:
         """Read one take again with a wider search: beam 10, temperature 0.

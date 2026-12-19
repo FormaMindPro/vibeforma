@@ -281,6 +281,33 @@ class GigaAMEngine:
         except Exception as exc:  # noqa: BLE001 - a missing torch is not fatal
             self.log.debug("GigaAM torch thread cap: %s", exc)
 
+    def _load_checkpoint(self, model_id: str, device: str) -> Any:
+        """Load one checkpoint using a staging folder and suppressed streams."""
+        root_dir = self._root()
+        os.makedirs(MODELS_DIR, exist_ok=True)
+        staging = ""
+        if _weights_ready(root_dir, model_id):
+            download_root = root_dir
+        else:
+            staging = tempfile.mkdtemp(prefix="gigaam-", dir=MODELS_DIR)
+            download_root = staging
+        try:
+            with streams.devnull_streams():
+                loaded = self._gigaam.load_model(
+                    model_id,
+                    fp16_encoder=device == "cuda",
+                    device=device,
+                    download_root=download_root,
+                )
+            if staging:
+                _keep_weights(staging, root_dir, self.log)
+            return loaded
+        except Exception:
+            if staging:
+                shutil.rmtree(staging, ignore_errors=True)
+                _drop_partial(root_dir, model_id, self.log)
+            raise
+
     def load(self) -> None:
         """Load once; keep in memory for the whole service lifetime.
 
@@ -301,34 +328,12 @@ class GigaAMEngine:
         import gigaam.model as gigaam_model
         gigaam_model.load_audio = read_memory_audio
         self._gigaam = gigaam
-        root = self._root()
-        os.makedirs(MODELS_DIR, exist_ok=True)
         model_id = self._model_id()
         with self._lock:
             t0 = time.time()
             device = self._device()
             self._limit_torch_threads(device)
-            staging = ""
-            if _weights_ready(root, model_id):
-                download_root = root
-            else:
-                staging = tempfile.mkdtemp(prefix="gigaam-", dir=MODELS_DIR)
-                download_root = staging
-            try:
-                with streams.devnull_streams():
-                    self.model = gigaam.load_model(
-                        model_id,
-                        fp16_encoder=device == "cuda",
-                        device=device,
-                        download_root=download_root,
-                    )
-                if staging:
-                    _keep_weights(staging, root, self.log)
-            except Exception:
-                if staging:
-                    shutil.rmtree(staging, ignore_errors=True)
-                    _drop_partial(root, model_id, self.log)
-                raise
+            self.model = self._load_checkpoint(model_id, device)
             self.log.info("GigaAM %s loaded in %.1f s (device=%s)",
                           model_id, time.time() - t0, device)
 
@@ -691,6 +696,18 @@ class GigaAMEngine:
                                                 word_timestamps))
             return results
 
+    def _window_floor(self) -> int:
+        """Minimum window sample count required by the model's feature extractor."""
+        floor = MIN_WINDOW_SAMPLES
+        try:
+            configured = int(getattr(
+                getattr(self.model, "preprocessor", None), "n_fft", 0) or 0)
+        except (TypeError, ValueError):
+            configured = 0
+        if configured > 0:
+            floor = configured
+        return floor
+
     def _batch_once(self, windows: list[NDArray[np.float32]], lang: str,
                     word_timestamps: bool,
                     ) -> list[tuple[str, list[transcript.Word]]]:
@@ -707,20 +724,33 @@ class GigaAMEngine:
             self.log.debug("GigaAM batch path unavailable: %s", exc)
             return [self._decode(window, lang, word_timestamps=word_timestamps)
                     for window in windows]
-        tensors = [torch.from_numpy(window) for window in windows]
+        floor = self._window_floor()
+        kept_indices: list[int] = []
+        tensors = []
+        for idx, window in enumerate(windows):
+            if window.shape[0] <= floor:
+                self.log.debug(
+                    "GigaAM window is shorter than the feature window; "
+                    "dropped (%d samples)", window.shape[0])
+                continue
+            kept_indices.append(idx)
+            tensors.append(torch.from_numpy(window))
+        out: list[tuple[str, list[transcript.Word]]] = [("", []) for _ in windows]
+        if not tensors:
+            return out
         batch, lengths = AudioDataset.collate(tensors)
         with contextlib.suppress(Exception):
             device = next(self.model.parameters()).device
             batch = batch.to(device)
             lengths = lengths.to(device)
-        encoded, encoded_lengths = self.model.forward(batch, lengths, lang)
-        decoded = self.model._decode(
-            encoded, encoded_lengths, lengths, word_timestamps)
+        with torch.inference_mode():
+            encoded, encoded_lengths = self.model.forward(batch, lengths, lang)
+            decoded = self.model._decode(
+                encoded, encoded_lengths, lengths, word_timestamps)
         items = (decoded.get(HEAD) or []
                  if isinstance(decoded, dict) else decoded)
-        out: list[tuple[str, list[transcript.Word]]] = []
         previous = ""
-        for text, words in items:
+        for idx, (text, words) in zip(kept_indices, items, strict=False):
             text = self._collapse_loops(str(text or ""))
             if text and text == previous:
                 self.log.debug(
@@ -729,8 +759,8 @@ class GigaAMEngine:
                 words = None
             elif text:
                 previous = text
-            out.append((text,
-                        self._words_of(words, 0.0) if word_timestamps else []))
+            out[idx] = (text,
+                        self._words_of(words, 0.0) if word_timestamps else [])
         return out
 
     def _language(self, language: str | None = None) -> str:
@@ -803,12 +833,15 @@ class GigaAMEngine:
         noise.
         """
         entered = time.monotonic()
-        if partial and self._lock.locked():
-            # A preview must never queue ahead of a final: when the model is
-            # taken by a pass that matters, the stale preview is dropped and
-            # the next tick tries again.
-            return ""
-        with self._lock:
+        if partial:
+            if not self._lock.acquire(blocking=False):
+                # A preview must never queue ahead of a final: when the model is
+                # taken by a pass that matters, the stale preview is dropped and
+                # the next tick tries again.
+                return ""
+        else:
+            self._lock.acquire()
+        try:
             lock_wait = time.monotonic() - entered
             lang = self._language(language)
             model_id = self._model_id()
@@ -868,6 +901,8 @@ class GigaAMEngine:
                     "GigaAM transcription: audio %.1f s, recognition %.2f s",
                     audio.shape[0] / float(SAMPLE_RATE), time.time() - t0)
             return text.strip()
+        finally:
+            self._lock.release()
 
     def retranscribe(self, audio: NDArray[np.float32]) -> str:
         """Read one take again; for GigaAM this is the same single decode.
@@ -896,12 +931,7 @@ class GigaAMEngine:
         t0 = time.time()
         try:
             device = self._device()
-            loaded = self._gigaam.load_model(
-                name,
-                fp16_encoder=device == "cuda",
-                device=device,
-                download_root=self._root(),
-            )
+            loaded = self._load_checkpoint(name, device)
         except Exception as e:  # any failure keeps the old model serving
             self.log.exception("GigaAM model switch failed: %s", e)
             return False

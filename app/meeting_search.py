@@ -258,7 +258,7 @@ def _match_token(
         prefix = qnorm[:PREFIX_MIN_LEN]
         best_prefix_tok = ""
         best_prefix_len = 0
-        for dtok in dtoks:
+        for dtok in dtok_set:
             dnorm = dtok.replace("\u0451", "\u0435")
             if len(dnorm) >= PREFIX_TOKEN_MIN_LEN and dnorm[:PREFIX_MIN_LEN] == prefix:
                 common = len(os.path.commonprefix((qnorm, dnorm)))
@@ -273,7 +273,7 @@ def _match_token(
         best_ratio = 0.0
         best_tok = ""
         qlen = len(qnorm)
-        for dtok in dtoks:
+        for dtok in dtok_set:
             dnorm = dtok.replace("\u0451", "\u0435")
             dlen = len(dnorm)
             if dlen < FUZZY_MIN_LEN:
@@ -314,7 +314,7 @@ def _score_text(
     if tokens:
         dtoks = _TOKEN_RE.findall(text_cf)
         dtok_set = frozenset(dtoks)
-        d_stems = frozenset(_stem(dt) for dt in dtoks if len(dt) > MIN_STEM_LEN)
+        d_stems = frozenset(_stem(dt) for dt in dtok_set if len(dt) >= MIN_STEM_LEN)
         matched_tokens = 0
         for qtok in tokens:
             res = _match_token(qtok, dtoks, dtok_set, d_stems)

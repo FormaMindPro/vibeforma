@@ -452,3 +452,28 @@ def test_word_timestamps_coerces_like_the_http_api(service, monkeypatch):
     assert response is not None
     assert response["result"]["isError"] is False
     assert seen[-1] is None
+
+
+def test_tool_transcribe_sends_explicit_word_timestamps_false(service):
+    StubService.posted = {}
+    result = mcp_server.tool_transcribe(
+        service, r"D:\audio\a.wav", word_timestamps=False, poll_s=0.01)
+    assert result["state"] == "done"
+    assert StubService.posted.get("word_timestamps") is False
+
+
+def test_parse_float_and_timestamp_reject_non_finite_and_bool_timeout(service):
+    for bad in (float("nan"), float("inf"), float("-inf"), "nan", "inf"):
+        with pytest.raises(mcp_server.ServiceError):
+            mcp_server._parse_float_opt(bad, name="timeout_s")
+        with pytest.raises(mcp_server.ServiceError):
+            mcp_server._parse_timestamp(bad)
+
+    response = _server(service).handle({
+        "jsonrpc": "2.0", "id": 99, "method": "tools/call",
+        "params": {"name": "vibeforma_transcribe_file",
+                   "arguments": {"path": r"D:\audio\a.wav",
+                                 "timeout_s": True}},
+    })
+    assert response is not None
+    assert response["result"]["isError"] is True

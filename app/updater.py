@@ -6,9 +6,10 @@ the user's consent (auto_update == "notify", the default) or an explicit
 opt-in (auto_update == "auto"). Applying runs the same plain GitHub
 installation command as the README (install.ps1).
 
-The network carries the release metadata, the zip and its SHA256SUMS. The
-zip is verified locally before the bootstrap sees it; the verified paths
-travel through the environment, never through the command line.
+The network carries the release metadata, the zip, install.ps1 and their
+SHA256SUMS. Both the zip and install.ps1 are verified locally against
+SHA256SUMS before execution; the verified paths travel through the
+environment, never through the command line.
 """
 import contextlib
 import hashlib
@@ -20,12 +21,13 @@ import urllib.parse
 import urllib.request
 
 REPO_API = "https://api.github.com/repos/FormaMindPro/vibeforma/releases/latest"
-BOOTSTRAP_URL = ("https://raw.githubusercontent.com/FormaMindPro/"
-                 "vibeforma/main/install.ps1")
+BOOTSTRAP_NAME = "install.ps1"
 UPDATE_TARGET_ENV = "VIBEFORMA_UPDATE_TARGET"
 UPDATE_ZIP_ENV = "VIBEFORMA_UPDATE_ZIP"
 UPDATE_SUMS_ENV = "VIBEFORMA_UPDATE_SUMS"
+UPDATE_BOOTSTRAP_ENV = "VIBEFORMA_UPDATE_BOOTSTRAP"
 UPDATE_MODEL_ENV = "VIBEFORMA_UPDATE_MODEL"
+UPDATE_PARENT_PID_ENV = "VIBEFORMA_UPDATE_PARENT_PID"
 SUMS_NAME = "SHA256SUMS"
 INSTALL_MARKER = ".vibeforma-install.json"
 _UA = {"User-Agent": "VibeForma-updater"}
@@ -47,17 +49,18 @@ def is_newer(latest, current):
 
 def github_install_command(target_env=UPDATE_TARGET_ENV,
                            zip_env=UPDATE_ZIP_ENV,
-                           sums_env=UPDATE_SUMS_ENV, model=""):
-    """PowerShell command running the README bootstrap for an existing install.
+                           sums_env=UPDATE_SUMS_ENV, model="",
+                           bootstrap_env=UPDATE_BOOTSTRAP_ENV):
+    """PowerShell command running the verified local install.ps1 asset.
 
-    The target folder and the verified local zip/sums travel through the
-    environment, so a path with spaces or quotes never becomes part of the
-    command line. The model is optional and comes last: with it named, the
-    installer takes the choice instead of opening its setup dialog.
+    The target folder, the verified bootstrap script and the verified local
+    zip/sums travel through the environment, so a path with spaces or quotes
+    never becomes part of the command line. The model is optional and comes
+    last: with it named, the installer takes the choice instead of opening
+    its setup dialog.
     """
-    script = ("$s = irm '" + BOOTSTRAP_URL + "'; "
-              "& ([scriptblock]::Create($s)) "
-              "-Target $env:" + target_env
+    script = ("& $env:" + bootstrap_env
+              + " -Target $env:" + target_env
               + " -ZipPath $env:" + zip_env
               + " -SumsPath $env:" + sums_env
               + " -NoRun")
@@ -70,7 +73,8 @@ def github_install_command(target_env=UPDATE_TARGET_ENV,
 def latest_release():
     """Latest GitHub release: tag, version, asset URLs; None if unusable."""
     req = urllib.request.Request(REPO_API, headers=_UA)
-    with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
+    with opener.open(req, timeout=10) as r:
         data = json.load(r)
     ver = version_tuple(data.get("tag_name", ""))
     if not ver:
@@ -85,6 +89,7 @@ def latest_release():
         "version": ver,
         "zip": assets.get(zip_name) if zip_name else None,
         "sums": assets.get(SUMS_NAME),
+        "bootstrap": assets.get(BOOTSTRAP_NAME),
         "html": data.get("html_url", ""),
         "body": data.get("body", ""),
     }
@@ -126,15 +131,25 @@ def verify_sha256(path, expected):
     return sha256_file(path) == str(expected).strip().lower()
 
 
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject redirects whose target scheme is not https."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(str(newurl)).scheme.lower() != "https":
+            raise ValueError(f"refusing a non-https redirect: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def download_file(url, dest, timeout=300):
     """Download an https URL to ``dest`` atomically; a part file never stays."""
-    if urllib.parse.urlsplit(str(url)).scheme != "https":
+    if urllib.parse.urlsplit(str(url)).scheme.lower() != "https":
         raise ValueError(f"refusing a non-https download: {url}")
     part = str(dest) + ".part"
     request = urllib.request.Request(str(url), headers=_UA)  # noqa: S310
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
     try:
         with (
-            urllib.request.urlopen(request, timeout=timeout) as response,  # noqa: S310
+            opener.open(request, timeout=timeout) as response,
             open(part, "wb") as handle,
         ):
             shutil.copyfileobj(response, handle)

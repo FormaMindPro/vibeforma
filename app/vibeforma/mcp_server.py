@@ -13,6 +13,7 @@ import importlib
 import io
 import ipaddress
 import json
+import math
 import os
 import re
 import sys
@@ -489,8 +490,8 @@ def tool_transcribe(service: Service, path: str, language: str = "",
                                "formats": []}
     if prompt:
         request["prompt"] = prompt
-    if word_timestamps:
-        request["word_timestamps"] = True
+    if word_timestamps is not None:
+        request["word_timestamps"] = bool(word_timestamps)
     if clip_timestamps:
         request["clip_timestamps"] = clip_timestamps
     created = api_json(service, "POST", "/jobs", request)
@@ -591,6 +592,8 @@ def _parse_float_opt(value: Any, *, name: str) -> float | None:
         parsed = float(value)
     except (TypeError, ValueError) as error:
         raise ServiceError(f"{name} must be a number") from error
+    if not math.isfinite(parsed):
+        raise ServiceError(f"{name} must be a finite number")
     if parsed < 0:
         raise ServiceError(f"{name} must be >= 0")
     return parsed
@@ -603,14 +606,21 @@ def _parse_timestamp(value: Any, *, end_of_day: bool = False) -> float | None:
     if isinstance(value, bool):
         raise ServiceError("invalid timestamp")
     if isinstance(value, (int, float)):
-        return float(value)
+        parsed = float(value)
+        if not math.isfinite(parsed):
+            raise ServiceError("invalid timestamp")
+        return parsed
     raw = str(value).strip()
     if not raw:
         return None
     try:
-        return float(raw)
+        parsed = float(raw)
     except ValueError:
         pass
+    else:
+        if not math.isfinite(parsed):
+            raise ServiceError(f"invalid timestamp: {raw}")
+        return parsed
     if _ISO_DATE_RE.match(raw):
         try:
             dt = datetime.strptime(raw, "%Y-%m-%d")
@@ -1070,12 +1080,16 @@ class McpServer:
                 path = str(args.get("path") or "").strip()
                 if not path:
                     raise ServiceError("path is required")
+                raw_timeout = args.get("timeout_s")
+                timeout_s = _parse_float_opt(raw_timeout, name="timeout_s")
+                if timeout_s is None or timeout_s == 0.0:
+                    timeout_s = float(DEFAULT_TIMEOUT_S)
                 result = tool_transcribe(
                     self._loader(),
                     path,
                     language=str(args.get("language") or ""),
                     fmt=str(args.get("format") or "txt"),
-                    timeout_s=float(args.get("timeout_s") or DEFAULT_TIMEOUT_S),
+                    timeout_s=timeout_s,
                     prompt=str(args.get("prompt") or ""),
                     word_timestamps=_json_bool(args.get("word_timestamps")),
                     clip_timestamps=str(args.get("clip_timestamps") or ""),

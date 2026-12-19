@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import wave
+from ctypes import wintypes
 
 from config import LOG_DIR, LOG_PATH, SERVICE_DIR
 
@@ -259,7 +260,10 @@ class SingleInstance:
             # stale lock from a dead process: replace it
             with contextlib.suppress(OSError):
                 os.remove(path)
-            self._take_lock()
+            try:
+                self._take_lock()
+            except FileExistsError:
+                raise RuntimeError("another instance is already running") from None
 
     def _take_lock(self) -> None:
         fd = os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -278,12 +282,26 @@ class SingleInstance:
         if pid <= 0:
             return False
         process_query_limited_information = 0x1000
-        kernel32 = ctypes.windll.kernel32
+        still_active = 259
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [
+            wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = [
+            wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
         h = kernel32.OpenProcess(process_query_limited_information, False, pid)
         if not h:
             return False
-        kernel32.CloseHandle(h)
-        return True
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return False
+            return int(code.value) == still_active
+        finally:
+            kernel32.CloseHandle(h)
 
     def release(self) -> None:
         # The lock file is best effort: a leftover is recovered next start.

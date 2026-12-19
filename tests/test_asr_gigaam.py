@@ -10,6 +10,7 @@ VAD is not under test here by default: an autouse fixture answers None, so
 the take reaches the model unchanged; the VAD-focused tests patch the
 method they exercise.
 """
+import contextlib
 import os
 import sys
 import types
@@ -115,6 +116,7 @@ def _fake_torch(monkeypatch):
     """torch is absent from the venv; the memory reader needs from_numpy only."""
     torch = types.ModuleType("torch")
     torch.from_numpy = lambda array: np.asarray(array)
+    torch.inference_mode = contextlib.nullcontext
     monkeypatch.setitem(sys.modules, "torch", torch)
     return torch
 
@@ -788,3 +790,113 @@ def test_multilingual_partial_drop_removes_every_checkpoint_file(tmp_path):
                        "multilingual_v2_rnnt"))
     assert (tmp_path / "v4_ctc.ckpt").exists()
     assert log.lines == []
+
+
+def test_batch_once_filters_short_tail_and_uses_inference_mode(monkeypatch):
+    entered = []
+    torch = _fake_torch(monkeypatch)
+
+    @contextlib.contextmanager
+    def _track_inference_mode():
+        entered.append(True)
+        yield
+
+    torch.inference_mode = _track_inference_mode
+
+    class _Dataset:
+        @staticmethod
+        def collate(wavs):
+            lengths = np.asarray([len(wav) for wav in wavs])
+            batch = np.zeros((len(wavs), int(max(lengths))), dtype=np.float32)
+            for index, wav in enumerate(wavs):
+                batch[index, :len(wav)] = wav
+            return batch, lengths
+
+    utils = types.ModuleType("gigaam.utils")
+    utils.AudioDataset = _Dataset
+    gigaam = types.ModuleType("gigaam")
+    gigaam.utils = utils
+    monkeypatch.setitem(sys.modules, "gigaam", gigaam)
+    monkeypatch.setitem(sys.modules, "gigaam.utils", utils)
+
+    class _BatchModel:
+        language_embedding = None
+
+        def __init__(self):
+            self.seen_lengths = []
+
+        def parameters(self):
+            return iter(())
+
+        def forward(self, batch, lengths, language=None):
+            self.seen_lengths.append(lengths.tolist())
+            return batch, lengths
+
+        def _decode(self, _encoded, _encoded_lengths, _lengths,
+                    word_timestamps):
+            return {"e2e": [("first", []), ("last", [])]}
+
+    eng = _engine()
+    eng.model = _BatchModel()
+    short = np.zeros(asr_gigaam.MIN_WINDOW_SAMPLES, dtype=np.float32)
+
+    results = eng.transcribe_batch([_audio(0.1), short, _audio(0.2)],
+                                   language="ru")
+
+    assert entered == [True]
+    assert eng.model.seen_lengths == [[1600, 3200]]
+    assert results == [("first", []), ("", []), ("last", [])]
+
+
+def test_batch_once_all_short_windows_skip_forward(monkeypatch):
+    _fake_torch(monkeypatch)
+    utils = types.ModuleType("gigaam.utils")
+    utils.AudioDataset = types.SimpleNamespace(
+        collate=lambda _wavs: (_ for _ in ()).throw(AssertionError("should not collate")))
+    gigaam = types.ModuleType("gigaam")
+    gigaam.utils = utils
+    monkeypatch.setitem(sys.modules, "gigaam", gigaam)
+    monkeypatch.setitem(sys.modules, "gigaam.utils", utils)
+
+    class _BatchModel:
+        language_embedding = None
+
+        def forward(self, *_args):
+            raise AssertionError("should not forward")
+
+        def _decode(self, *_args):
+            raise AssertionError("should not decode")
+
+    eng = _engine()
+    eng.model = _BatchModel()
+    short = np.zeros(100, dtype=np.float32)
+
+    assert eng.transcribe_batch([short, short], language="ru") == [("", []), ("", [])]
+
+
+def test_compute_frame_shift_guards_zero_seq_len(monkeypatch):
+    import importlib.util
+
+    pkg_dir = os.path.join(os.path.dirname(asr_gigaam.__file__), "gigaam")
+    pkg = types.ModuleType("gigaam")
+    pkg.__path__ = [pkg_dir]
+    decoding = types.ModuleType("gigaam.decoding")
+    decoding.Tokenizer = object
+    preprocess = types.ModuleType("gigaam.preprocess")
+    preprocess.SAMPLE_RATE = 16000
+    gigaam_types = types.ModuleType("gigaam.types")
+    gigaam_types.TranscriptionResult = object
+    gigaam_types.Word = object
+    monkeypatch.setitem(sys.modules, "gigaam", pkg)
+    monkeypatch.setitem(sys.modules, "gigaam.decoding", decoding)
+    monkeypatch.setitem(sys.modules, "gigaam.preprocess", preprocess)
+    monkeypatch.setitem(sys.modules, "gigaam.types", gigaam_types)
+    spec = importlib.util.spec_from_file_location(
+        "gigaam.timestamps_utils", os.path.join(pkg_dir, "timestamps_utils.py"))
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    assert mod.compute_frame_shift(16000, 0) == 0.0
+    assert mod.compute_frame_shift(16000, -5) == 0.0
+    assert mod.compute_frame_shift(16000, 40) == pytest.approx(0.025)

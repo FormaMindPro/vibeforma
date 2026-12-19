@@ -1,3 +1,79 @@
+## 0.6.9 — 2026-12-19
+
+### Security
+- **Verified release bootstrap & HTTPS-only redirects (`app/updater.py`,
+  `app/vibeforma/update_ops.py`).** In-app updates now download the release's
+  `install.ps1` asset, verify its SHA-256 against `SHA256SUMS`, and execute the
+  verified local file via environment variable instead of running unverified
+  code from `main`. Added `_HttpsOnlyRedirectHandler` to both
+  `download_file()` and `latest_release()`.
+- **Named pipe & uninstaller hardening (`app/vibeforma/pipe.py`,
+  `app/uninstall.cmd`, `app/settings_window.py`).** Local pipe fails closed
+  on SDDL errors, frees its security descriptor, and enables
+  `PIPE_REJECT_REMOTE_CLIENTS`; `uninstall.cmd` passes paths via environment
+  variables (preventing apostrophe breakage/injection) and skips `pause` on
+  `--yes`/`-y`; copying sensitive API tokens excludes Windows Clipboard
+  History; `dictlearn.py` no longer logs plaintext user words on write failure.
+
+### Fixed
+- **Pinned HTTP API routing & VoiceStudio lifecycle (`app/vibeforma/http_api.py`,
+  `service.py`, `settings_ops.py`, `api_engines.py`, `doctor.py`).**
+  `/gigaam/v1/audio/transcriptions` now transcribes on the pinned engine;
+  `external_asr_url` works at startup via `engine_catalog.create()`, invalidates
+  the Whisper slot on settings change, and handles `model=""` cleanly;
+  `/v1/audio/transcriptions` acquires `call_slot` / `STATE_PROCESSING`;
+  `POST /transcribe` reads the body before `mkstemp`; `Service.shutdown()`
+  stops active meetings and closes the HTTP server; `http_token` rotation
+  restarts the server; `job_payload` preserves GigaAM `word_timestamps` state;
+  `doctor` avoids false Whisper warnings for GigaAM-only / External-ASR setups.
+- **Per-app OpenCode profiles & context isolation (`app/config.py`,
+  `app/vibeforma/service.py`).** `_clean_app_profile()` preserves and validates
+  all five `opencode_*` keys; `_context_engine()` serializes `engine.cfg` swaps
+  under a per-service `RLock`.
+- **Core audio, GigaAM, hotkeys, insert & text (`app/asr_gigaam.py`, `asr.py`,
+  `audio.py`, `hotkey.py`, `insert.py`, `timeline.py`, `dictlearn.py`,
+  `textclean.py`, `external_asr.py`, `hallucination.py`, `opencode_client.py`,
+  `app/gigaam/`).** Added `torch.inference_mode()` and `<320`-sample tail
+  filtering in GigaAM batch decoding; unified staging + `devnull_streams()` in
+  `reload_model()`; cleared `Recorder._q` and closed the stream before `stop()`
+  waits; fixed `HoldHotkey` on non-Latin layouts and `Ctrl+Alt+<letter>` via
+  `vk`/`canonical`; added `CREATE_NO_WINDOW` to `nvidia-smi`; cached Win32
+  `_USER32` signatures and used `VK_V` for `ctrl_v`; fixed `dictlearn` lock and
+  atomic temp names; warmed `wetext` inside `_NORMALIZER_LOCK`; aligned
+  `external_asr` timeout/finite checks/locking; added `yo` folding and chunked
+  checkpoint hashing.
+- **Meetings capture, data integrity, search & CLI (`app/meeting_capture.py`,
+  `meetings.py`, `meeting_notes.py`, `meeting_search.py`, `meetings_cli.py`).**
+  Eliminated cross-thread WASAPI COM `__exit__()` using per-generation stop
+  events and state locking; added mono `(2, 1)` loopback fallback and
+  empty-frame spin guard; hardened JSON/JSONL parsing against corrupt files;
+  sorted dual-stream segments before export/notes/duration; switched to UUID
+  atomic temp files and safe full-queue `stop()`; fixed 3-letter root stemming
+  in `meeting_search.py`; sanitized SRT/VTT cue exports.
+- **UI, HUDs, tray, Win32 & MCP (`app/annotate.py`, `hud.py`, `meeting_hud.py`,
+  `meetings_ui.py`, `settings_window.py`, `tray.py`, `window_layout.py`,
+  `winfx.py`, `mcp_server.py`, `actions.py`).** Measured annotation toolbar
+  after creating buttons and typed `GetMonitorInfoW`; guarded
+  `service.pending_update["tag"]` in tray; added 64-bit `argtypes`/`restype` in
+  `winfx.py`; prevented Stop-button re-enable and HUD overlap races; unbound
+  `<MouseWheel>` on destroy; guarded background `after()` calls and
+  `save_notes()` errors; unified `meetings_writer` handling; capped min window
+  size on high DPI; fixed `Ctrl+K` ahead of `Entry`/`Text` class bindings;
+  cached HUD/Meetings polling redraws; allowed explicit `word_timestamps: false`
+  and rejected `NaN`/`inf` in MCP; fixed `is_current_device("")`.
+- **Installer, locks, CI & docs (`install.py`, `install_env.py`, `install.ps1`,
+  `install.cmd`, `app/run.cmd`, `app/uninstall.py`, `app/requirements*.txt`,
+  `pyproject.toml`, `tools/`, `.github/workflows/`, `README*.md`).** Preserved
+  GigaAM-only / External-ASR configs during upgrades (extracted
+  `choice_from_config` into `install_env.py` to keep `install.py` under 400
+  lines); checked `service.lock` before modifying `.venv`; handled `shots/`,
+  `location.*.json`, and `model_updates.json`; reconciled shared lockfile pins
+  for Python 3.11/3.12 (`filelock`, `packaging`, `pyyaml`); hardened
+  `release.yml` with `windows-test`, `libportaudio2`, `check_version.py`,
+  `ruff_gate.py`, and `mypy`; added `Pillow` to `requirements-dev.txt` and
+  `install_*.py` to CI `compileall`; synced `README.md` / `README.ru.md` and
+  cleaned `pyproject.toml`.
+
 ## 0.6.8 — 2026-12-19
 
 ### Improved

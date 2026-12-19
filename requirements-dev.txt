@@ -17,3 +17,6 @@ av==18.1.1; python_version >= '3.11' and python_version < '3.12'
 av==17.1.0; python_version < '3.11'
 faster-whisper==1.2.1
 wetext==0.2.1
+# Imported by the screenshot annotation tests (tests/test_annotate.py).
+Pillow==13.0.0; python_version >= '3.11'
+Pillow==12.3.0; python_version < '3.11'

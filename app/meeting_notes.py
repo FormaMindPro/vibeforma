@@ -81,7 +81,7 @@ def build_local_notes(
     chapter_window_s: float = CHAPTER_WINDOW_S,
 ) -> MeetingNotes:
     """Compute deterministic chapters and a short summary with no LLM."""
-    segs = meeting.segments
+    segs = sorted(meeting.segments, key=lambda s: (s.start_s, s.end_s))
     if not segs:
         return MeetingNotes(
             title=meeting.title.strip() or f"Meeting {meeting.meeting_id}",
@@ -169,13 +169,8 @@ def save_notes(folder: str, notes: MeetingNotes) -> None:
         ],
     }
     json_path = os.path.join(folder, "notes.json")
-    tmp = f"{json_path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, indent=2)
-        fh.write("\n")
-    os.replace(tmp, json_path)
-    with open(os.path.join(folder, "notes.md"), "w", encoding="utf-8") as fh:
-        fh.write(_format_notes_md(notes))
+    meetings._atomic_write_json(json_path, payload)
+    meetings._atomic_write_text(os.path.join(folder, "notes.md"), _format_notes_md(notes))
 
 
 def load_notes(folder: str) -> MeetingNotes | None:
@@ -186,7 +181,7 @@ def load_notes(folder: str) -> MeetingNotes | None:
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(data, dict):
         return None
@@ -200,8 +195,8 @@ def load_notes(folder: str) -> MeetingNotes | None:
                 MeetingChapter(
                     title=str(item.get("title") or ""),
                     summary=str(item.get("summary") or ""),
-                    start_s=float(item.get("start_s") or 0.0),
-                    end_s=float(item.get("end_s") or 0.0),
+                    start_s=max(0.0, meetings._to_float(item.get("start_s"))),
+                    end_s=max(0.0, meetings._to_float(item.get("end_s"))),
                 )
             )
     return MeetingNotes(

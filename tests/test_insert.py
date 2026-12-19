@@ -134,8 +134,8 @@ def test_ctrl_v_pastes():
 
     assert pyperclip.clip == "hello"
     assert Controller.last.events == [
-        ("press", "ctrl"), ("press", "v"),
-        ("release", "v"), ("release", "ctrl"),
+        ("press", "ctrl"), ("press", ("vk", insert.VK_V)),
+        ("release", ("vk", insert.VK_V)), ("release", "ctrl"),
     ]
 
 
@@ -440,7 +440,8 @@ def _fake_ctypes(user32):
 
 def test_activate_window_does_not_unmaximize(monkeypatch):
     user32 = FakeUser32()
-    monkeypatch.setitem(sys.modules, "ctypes", _fake_ctypes(user32))
+    monkeypatch.setattr(insert, "_USER32", user32)
+    monkeypatch.setattr(insert, "_ctypes", _fake_ctypes(user32))
     monkeypatch.setattr(insert.time, "sleep", lambda _seconds: None)
 
     assert insert.activate_window(TARGET) is True
@@ -452,7 +453,8 @@ def test_activate_window_does_not_unmaximize(monkeypatch):
 def test_activate_window_restores_a_minimized_window(monkeypatch):
     user32 = FakeUser32()
     user32.iconic = 1
-    monkeypatch.setitem(sys.modules, "ctypes", _fake_ctypes(user32))
+    monkeypatch.setattr(insert, "_USER32", user32)
+    monkeypatch.setattr(insert, "_ctypes", _fake_ctypes(user32))
     monkeypatch.setattr(insert.time, "sleep", lambda _seconds: None)
 
     assert insert.activate_window(TARGET) is True

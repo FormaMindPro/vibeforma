@@ -965,3 +965,29 @@ def test_physical_events_still_fire_with_the_injected_flag(monkeypatch):
     assert ups == [1]
     hold.stop()
 
+
+def test_key_token_maps_ascii_vk_for_ctrl_alt_and_russian_layout():
+    ctrl_v = SimpleNamespace(name=None, char="\x16", vk=0x56)
+    ru_m = SimpleNamespace(name=None, char="\u043c", vk=0x56)
+    digit_5 = SimpleNamespace(name=None, char=None, vk=0x35)
+    assert key_token(ctrl_v) == "v"
+    assert key_token(ru_m) == "v"
+    assert key_token(digit_5) == "5"
+
+
+def test_hold_hotkey_uses_listener_canonical(monkeypatch):
+    listeners = install_inline_listener(monkeypatch)
+    downs, ups = [], []
+    hold = HoldHotkey("ctrl+v", lambda: downs.append(1),
+                      lambda: ups.append(1), RecordingLog())
+    hold.start()
+    listener = listeners[0]
+    listener.canonical = lambda key: FakeKey(char="v") if getattr(key, "char", None) == "\x16" else key
+
+    listener.on_press(FakeKey(name="ctrl_l"), False)
+    listener.on_press(FakeKey(char="\x16"), False)
+    assert downs == [1]
+    listener.on_release(FakeKey(char="\x16"), False)
+    assert ups == [1]
+    hold.stop()
+

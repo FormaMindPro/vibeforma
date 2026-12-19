@@ -181,6 +181,12 @@ class SettingsOps(ServiceHost):
         old_dev = self.cfg.get("input_device")
         old_api = bool(self.cfg.get("http_api"))
         old_port = int(self.cfg.get("http_port") or 8787)
+        old_token = str(self.cfg.get("http_token") or "")
+        old_ext = (
+            str(self.cfg.get("external_asr_url") or "").strip(),
+            str(self.cfg.get("external_asr_token") or ""),
+            str(self.cfg.get("external_asr_model") or "").strip(),
+        )
         self.cfg.update(new_cfg)   # same dict object — recorder reads it live
         save(self.cfg)
         self.log.info("Settings saved: silence=%s ms, autostop=%s, "
@@ -257,9 +263,58 @@ class SettingsOps(ServiceHost):
                     if old_ann_listener is not None:
                         with contextlib.suppress(Exception):
                             old_ann_listener.stop()
-        self._apply_http_api(old_api, old_port)
+        new_ext = (
+            str(self.cfg.get("external_asr_url") or "").strip(),
+            str(self.cfg.get("external_asr_token") or ""),
+            str(self.cfg.get("external_asr_model") or "").strip(),
+        )
+        if new_ext != old_ext:
+            self._invalidate_whisper_slot()
+        self._apply_http_api(old_api, old_port, old_token)
 
-    def _apply_http_api(self, old_api: bool, old_port: int) -> None:
+    def _invalidate_whisper_slot(self) -> None:
+        """Drop the cached Whisper/external-ASR slot so new settings take effect."""
+        lock = getattr(self, "_engine_slot_lock", None)
+        guard = lock if lock is not None else contextlib.nullcontext()
+        dropped: Any = None
+        with guard:
+            slot = getattr(self, "engine_slot", None)
+            models = getattr(self, "_engine_slot_model", None)
+            if isinstance(slot, dict):
+                dropped = slot.pop(engine_catalog.WHISPER, None)
+            if isinstance(models, dict):
+                models.pop(engine_catalog.WHISPER, None)
+            old_asr = getattr(self, "asr", None)
+            old_dict = getattr(self, "dictation_asr", None)
+            if old_asr is not None:
+                if dropped is None:
+                    dropped = old_asr
+                self.asr = None
+            if old_dict is not None and (
+                    old_dict is dropped or old_dict is old_asr):
+                self.dictation_asr = None
+        if dropped is not None:
+            unload = getattr(dropped, "unload", None)
+            if callable(unload):
+                with contextlib.suppress(Exception):
+                    unload()
+        ext_url = str(self.cfg.get("external_asr_url") or "").strip()
+        model = str(self.cfg.get("model") or "").strip() or (
+            "external" if ext_url else "")
+        acquire = getattr(self, "acquire", None)
+        if (self.state == STATE_IDLE and model and callable(acquire)
+                and self.current_engine() == engine_catalog.WHISPER):
+            def _rebuild() -> None:
+                try:
+                    engine = acquire(engine_catalog.WHISPER, model)
+                    if self.current_engine() == engine_catalog.WHISPER:
+                        self.dictation_asr = engine
+                except Exception as exc:  # noqa: BLE001 - report, never crash
+                    self.log.warning("External ASR rebuild failed: %s", exc)
+            threading.Thread(target=_rebuild, daemon=True).start()
+
+    def _apply_http_api(self, old_api: bool, old_port: int,
+                        old_token: str | None = None) -> None:
         """Start or stop the local API without a restart.
 
         The form's server reads the token from config.json; when the switch is
@@ -284,7 +339,10 @@ class SettingsOps(ServiceHost):
             self.cfg["http_token"] = secrets.token_urlsafe(24)
             save(self.cfg)
             self.log.info("HTTP API: token generated")
-        if self.http_server is not None and old_api and port == old_port:
+        token = str(self.cfg.get("http_token") or "")
+        token_changed = old_token is not None and token != old_token
+        if (self.http_server is not None and old_api and port == old_port
+                and not token_changed):
             publish_location(self.log,
                              port=int(self.http_server.server_address[1]),
                              api="on", cfg=self.cfg,
@@ -678,62 +736,73 @@ class SettingsOps(ServiceHost):
                 self._publish_model_switch(new_name, True, "")
                 progress.update(phase="done", name=new_name)
                 return
-            import asr as asr_mod
-            progress.update(phase="download", name=new_name)
+            set_state = getattr(self, "_set_state", None)
+            if callable(set_state):
+                set_state(STATE_LOADING)
+            else:
+                self.state = STATE_LOADING
             try:
-                asr_mod._resolve_model(new_name, self.log)
-            except Exception as e:
-                self.log.exception("Model download failed: %s", e)
-                # A first-time download that never finished keeps the
-                # download-error wording; a broken local folder is a load failure, not
-                # a download one.
-                reason = ("notify.model_download_failed"
-                          if isinstance(e, asr_mod.ModelDownloadError)
-                          else "notify.model_failed")
-                self._publish_model_switch(new_name, False, reason)
-                progress.update(phase="error",
-                                detail=errors.text(self.cfg, "model", e))
-                return
-            progress.update(phase="load", name=new_name)
-            engine = self._whisper_engine()
-            ok = engine is not None and bool(engine.reload_model(new_name))
-            if not ok:
-                # reload_model had already set the new name; put the old back.
-                self.cfg["model"] = old
+                import asr as asr_mod
+                progress.update(phase="download", name=new_name)
+                try:
+                    asr_mod._resolve_model(new_name, self.log)
+                except Exception as e:
+                    self.log.exception("Model download failed: %s", e)
+                    # A first-time download that never finished keeps the
+                    # download-error wording; a broken local folder is a load failure, not
+                    # a download one.
+                    reason = ("notify.model_download_failed"
+                              if isinstance(e, asr_mod.ModelDownloadError)
+                              else "notify.model_failed")
+                    self._publish_model_switch(new_name, False, reason)
+                    progress.update(phase="error",
+                                    detail=errors.text(self.cfg, "model", e))
+                    return
+                progress.update(phase="load", name=new_name)
+                engine = self._whisper_engine()
+                ok = engine is not None and bool(engine.reload_model(new_name))
+                if not ok:
+                    # reload_model had already set the new name; put the old back.
+                    self.cfg["model"] = old
+                    save(self.cfg)
+                    self._publish_model_switch(new_name, False,
+                                               "notify.model_failed")
+                    progress.update(phase="error",
+                                    detail=errors.text(self.cfg, "model",
+                                                       RuntimeError("load failed")))
+                    return
+                self._sync_whisper_slot()
                 save(self.cfg)
-                self._publish_model_switch(new_name, False,
-                                           "notify.model_failed")
-                progress.update(phase="error",
-                                detail=errors.text(self.cfg, "model",
-                                                   RuntimeError("load failed")))
-                return
-            self._sync_whisper_slot()
-            save(self.cfg)
-            self._publish_model_switch(new_name, True, "")
-            if not keep_old:
-                from config import MODELS_DIR
-                # A user model folder is never a deletion target: the switch
-                # forgets the old model, it does not touch the person's files.
-                # Only a downloaded copy under MODELS_DIR goes.
-                target = model_folders.removal_target(old, MODELS_DIR)
-                if target is None:
-                    progress["local_note"] = old
-                    self.log.info(
-                        "Previous model %s is a local folder - kept on disk",
-                        old)
-                else:
-                    progress.update(phase="remove", name=old)
-                    if os_mod.path.isdir(target):
-                        shutil.rmtree(target, ignore_errors=True)
-                        self.log.info("Old model removed: %s", target)
-                    else:
-                        progress["cache_note"] = old
+                self._publish_model_switch(new_name, True, "")
+                if not keep_old:
+                    from config import MODELS_DIR
+                    # A user model folder is never a deletion target: the switch
+                    # forgets the old model, it does not touch the person's files.
+                    # Only a downloaded copy under MODELS_DIR goes.
+                    target = model_folders.removal_target(old, MODELS_DIR)
+                    if target is None:
+                        progress["local_note"] = old
                         self.log.info(
-                            "Old model %s lives in the shared HF cache — untouched",
+                            "Previous model %s is a local folder - kept on disk",
                             old)
-            progress.update(phase="done", name=new_name)
-            if self.tray:
-                self.tray.notify(self.tr("notify.model_ok", name=new_name))
+                    else:
+                        progress.update(phase="remove", name=old)
+                        if os_mod.path.isdir(target):
+                            shutil.rmtree(target, ignore_errors=True)
+                            self.log.info("Old model removed: %s", target)
+                        else:
+                            progress["cache_note"] = old
+                            self.log.info(
+                                "Old model %s lives in the shared HF cache \u2014 untouched",
+                                old)
+                progress.update(phase="done", name=new_name)
+                if self.tray:
+                    self.tray.notify(self.tr("notify.model_ok", name=new_name))
+            finally:
+                if callable(set_state):
+                    set_state(STATE_IDLE)
+                else:
+                    self.state = STATE_IDLE
         except Exception as e:
             self.log.exception("Model switch failed: %s", e)
             self._publish_model_switch(
@@ -773,8 +842,13 @@ class SettingsOps(ServiceHost):
         if self.state != STATE_IDLE or self._model_busy:
             progress.update(phase="busy")
             return
-        threading.Thread(target=self._download_model_worker,
-                         args=(model_id, progress), daemon=True).start()
+        self._model_busy = True
+        try:
+            threading.Thread(target=self._download_model_worker,
+                             args=(model_id, progress), daemon=True).start()
+        except Exception:
+            self._model_busy = False
+            raise
 
     def cancel_download(self) -> None:
         """Pull the cancel event of the download in flight, if there is one."""
@@ -786,6 +860,7 @@ class SettingsOps(ServiceHost):
                                progress: dict[str, Any]) -> None:
         entry = model_catalog.by_id(model_id)
         if entry is None:
+            self._model_busy = False
             progress.update(phase="error", name=model_id,
                             detail="not in the catalog")
             self._publish_model_manager("download", model_id, False,
@@ -895,6 +970,9 @@ class SettingsOps(ServiceHost):
             return {"ok": False, "code": "UnknownModel", "freed": 0}
         if self.state != STATE_IDLE:
             return {"ok": False, "code": "Busy", "freed": 0}
+        jobs_active = getattr(self, "_jobs_active", None)
+        if callable(jobs_active) and jobs_active():
+            return {"ok": False, "code": "Busy", "freed": 0}
         if self.current_engine() == engine_catalog.GIGAAM:
             active = {str(self.cfg.get("gigaam_model") or "")}
         else:
@@ -920,10 +998,51 @@ class SettingsOps(ServiceHost):
             self.log.warning("Model %s refused removal", model_id)
             return {"ok": False, "code": "ModelNotOnDisk", "freed": 0}
         self._forget_deleted_model(entry)
+        self._release_deleted_model(entry)
+        server = getattr(self, "http_server", None)
+        port = (int(server.server_address[1])
+                if server is not None
+                else int(self.cfg.get("http_port") or 8787))
+        api_state = ("on" if server is not None
+                     else ("off" if not self.cfg.get("http_api") else "error"))
+        publish_location(self.log, port=port, api=api_state, cfg=self.cfg,
+                         pipe_started=getattr(self, "pipe", None) is not None)
         self.log.info("Removed downloaded model %s (%d bytes freed under "
                       "MODELS_DIR)", model_id, freed)
         self._publish_model_manager("delete", model_id, True, "")
         return {"ok": True, "code": "", "freed": freed}
+
+    def _release_deleted_model(self, entry: Any) -> None:
+        """Unload any held engine matching a deleted model entry."""
+        ids = {str(entry.id), str(entry.source)}
+        engine_id = str(entry.engine)
+        lock = getattr(self, "_engine_slot_lock", None)
+        guard = lock if lock is not None else contextlib.nullcontext()
+        dropped: Any = None
+        with guard:
+            slot = getattr(self, "engine_slot", None)
+            models = getattr(self, "_engine_slot_model", None)
+            if isinstance(slot, dict) and isinstance(models, dict):
+                held_model = str(models.get(engine_id) or "")
+                if held_model in ids:
+                    dropped = slot.pop(engine_id, None)
+                    models.pop(engine_id, None)
+            if engine_id == engine_catalog.WHISPER:
+                whisper = getattr(self, "asr", None)
+                if whisper is not None and (
+                        whisper is dropped
+                        or str(getattr(whisper, "model_name", "") or "") in ids):
+                    if dropped is None:
+                        dropped = whisper
+                    self.asr = None
+            if dropped is not None and getattr(self, "dictation_asr", None) is dropped:
+                self.dictation_asr = None
+        if dropped is not None:
+            unload = getattr(dropped, "unload", None)
+            if callable(unload):
+                with contextlib.suppress(Exception):
+                    unload()
+            gc.collect()
 
     # -- local Meetings controller (mic + WASAPI loopback, no bot) -----------
     def _meeting_lock(self) -> threading.Lock:

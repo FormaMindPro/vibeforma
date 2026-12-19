@@ -93,7 +93,8 @@ class Tray:
                         updater.release_notes_url(service.pending_update))),
                 pystray.MenuItem(
                     lambda item: service.tr(
-                        "tray.update_to", ver=service.pending_update["tag"]),
+                        "tray.update_to",
+                        ver=(service.pending_update or {}).get("tag", "")),
                     lambda *a: service.apply_pending_update(),
                     visible=lambda item: service.pending_update is not None),
                 pystray.MenuItem(

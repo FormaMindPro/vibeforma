@@ -443,15 +443,20 @@ def test_batch_marks_its_run_so_the_script_leaves_the_batch_alone():
 def test_batch_hands_its_own_removal_past_the_pause():
     lines = _batch_lines()
     pause_at = next(i for i, ln in enumerate(lines) if ln.strip() == "pause")
-    cleaner_at = next(i for i, ln in enumerate(lines) if "%~f0" in ln)
+    cleaner_at = next(
+        i for i, ln in enumerate(lines)
+        if ln.startswith('if "%RC%"=="0"') and "Remove-Item" in ln)
 
-    # F71: nothing before the exit may delete the file cmd.exe is reading.
-    # The removal is a short detached PowerShell started after the pause and
-    # only on the success code; exit /b stays the last line of the batch.
+    # Nothing before the exit may delete the file cmd.exe is reading.
+    # Paths travel via VF_SELF / VF_DIR environment variables, never via
+    # quoted interpolation into PowerShell -Command.
     assert cleaner_at > pause_at
+    assert any(ln.strip() == 'set "VF_SELF=%~f0"' for ln in lines[:pause_at])
+    assert any(ln.strip() == 'set "VF_DIR=%~dp0."' for ln in lines[:pause_at])
     cleaner = lines[cleaner_at]
-    assert cleaner.startswith('if "%RC%"=="0"')
     assert "start" in cleaner and "powershell" in cleaner
+    assert "$env:VF_SELF" in cleaner and "$env:VF_DIR" in cleaner
+    assert "%~f0" not in cleaner and "%~dp0" not in cleaner
     earlier = [ln.strip() for ln in lines[:cleaner_at]
                if not ln.strip().lower().startswith("rem")]
     assert not [ln for ln in earlier
@@ -677,3 +682,79 @@ def test_the_default_run_still_asks_and_a_no_cancels(windows, capsys,
     assert "Cancelled" in capsys.readouterr().out
     for name in ("run.cmd", "config.json", "uninstall.cmd", "uninstall.py"):
         assert (target / name).is_file()
+
+
+def test_shots_model_updates_and_location_sidecars(windows, tmp_path):
+    target = service_target(tmp_path)
+    (target / "shots").mkdir()
+    (target / "shots" / "cap.png").write_bytes(b"png")
+    (target / "model_updates.json").write_text("{}", encoding="utf-8")
+    (target / "location.1234.json").write_text("{}", encoding="utf-8")
+    (target / "location.5678.json.tmp").write_text("{}", encoding="utf-8")
+
+    keep_names = {Path(item).name
+                  for item in uninstall.removal_plan(str(target), keep_data=True)}
+    assert "shots" not in keep_names
+    assert "model_updates.json" not in keep_names
+    assert {"location.1234.json", "location.5678.json.tmp"} <= keep_names
+
+    assert uninstall.main(["--target", str(target), "--remove-data",
+                           "--yes"]) == 0
+    assert not target.exists()
+
+
+def test_remove_global_location_matches_install_dir_only(
+        windows, tmp_path, monkeypatch):
+    local = tmp_path / "local"
+    loc_file = local / "VibeForma" / "location.json"
+    loc_file.parent.mkdir(parents=True)
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+
+    other = tmp_path / "OtherInstall"
+    loc_file.write_text(json.dumps({"install_dir": str(other)}),
+                        encoding="utf-8")
+    target = service_target(tmp_path)
+    assert uninstall.main(["--target", str(target), "--remove-data",
+                           "--yes"]) == 0
+    assert loc_file.is_file()
+
+    second_root = tmp_path / "second"
+    second_root.mkdir()
+    target2 = service_target(second_root)
+    loc_file.write_text(json.dumps({"install_dir": str(target2)}),
+                        encoding="utf-8")
+    assert uninstall.main(["--target", str(target2), "--remove-data",
+                           "--yes"]) == 0
+    assert not loc_file.exists()
+
+
+def test_service_running_ignore_pid(tmp_path):
+    target = tmp_path / "VibeForma"
+    target.mkdir()
+    (target / "service.lock").write_text(str(os.getpid()), encoding="ascii")
+    assert uninstall.service_running(str(target), ignore_pid=os.getpid()) == 0
+    assert uninstall.service_running(str(target), ignore_pid=os.getpid() + 1) == os.getpid()
+
+
+@pytest.mark.skipif(not REAL_WINDOWS, reason="batch test requires Windows")
+def test_batch_yes_skips_pause_and_handles_special_path(tmp_path):
+    if not _usable_launcher():
+        pytest.skip("no Python the batch launcher can find")
+    folder = tmp_path / "bob's (app)"
+    folder.mkdir()
+    shutil.copy(BATCH_CMD, folder / "uninstall.cmd")
+    (folder / "uninstall.py").write_text(
+        "import os, sys\n"
+        "print('QUIET-RAN', sys.argv[1:])\n"
+        "os.remove(sys.argv[0])\n"
+        "sys.exit(0)\n",
+        encoding="ascii")
+    # stdin=DEVNULL proves --yes skips pause without waiting for Enter.
+    result = subprocess.run(  # noqa: S603 - fixed argv over temp folders
+        ["cmd", "/c", str(folder / "uninstall.cmd"), "--yes"],  # noqa: S607
+        stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        timeout=30, errors="replace", cwd=str(tmp_path))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "QUIET-RAN" in result.stdout
+    assert _wait_gone(folder / "uninstall.cmd")
+    assert _wait_gone(folder)

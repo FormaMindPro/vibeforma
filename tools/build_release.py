@@ -174,8 +174,12 @@ def read_version():
 
 
 def app_files():
-    allowed = set(rel for rel in APP_FILES
-                  if os.path.isfile(os.path.join(ROOT, rel)))
+    missing = [rel for rel in APP_FILES
+               if not os.path.isfile(os.path.join(ROOT, rel))]
+    if missing:
+        raise SystemExit("build: missing files in app/ whitelist: "
+                         + ", ".join(missing))
+    allowed = set(APP_FILES)
     found = set()
     personal = set()
     for base, dirs, files in os.walk(APP):

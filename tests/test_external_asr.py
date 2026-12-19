@@ -261,3 +261,28 @@ def test_engine_slot_name_matches_configured_model() -> None:
         _FakeLog(),
     )
     assert eng.model_name == "large-v3-turbo"
+
+
+def test_opt_float_and_word_clamping_and_reload_returns_false(monkeypatch) -> None:
+    assert external_asr._opt_float(float("nan")) is None
+    assert external_asr._opt_float(float("inf")) is None
+    assert external_asr._opt_float(float("-inf")) is None
+    words = external_asr._parse_words([
+        {"word": "ok", "start": -2.0, "end": -5.0, "probability": float("nan")},
+    ])
+    assert words is not None
+    assert words[0].start == 0.0
+    assert words[0].end == 0.0
+    assert words[0].probability is None
+
+    monkeypatch.setattr(
+        external_asr,
+        "probe_server",
+        lambda *_a, **_kw: external_asr.ExternalASRStatus(ok=False, error="down"),
+    )
+    eng = external_asr.ExternalASREngine(
+        {"model": "m1", "external_asr_url": "http://127.0.0.1:3900"},
+        _FakeLog(),
+    )
+    assert eng.reload_model("m2") is False
+    assert eng.model_name == "m1"

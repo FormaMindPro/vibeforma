@@ -141,9 +141,35 @@ def _dependency_items():
 
 def _model_items(cfg, config_mod):
     items = []
-    name = str(cfg.get("model") or "")
+    ext_url = str(cfg.get("external_asr_url") or "").strip()
+    if ext_url:
+        items.append((OK, "model", "external ASR (" + ext_url + ")"))
+        return items
+    engine = str(cfg.get("engine") or "").strip().lower()
+    name = str(cfg.get("model") or "").strip()
+    if engine == "gigaam" and not name:
+        gigaam_model = str(cfg.get("gigaam_model") or "").strip()
+        if not gigaam_model:
+            items.append((WARN, "model", "no GigaAM checkpoint configured"))
+            return items
+        try:
+            import model_files
+            ready = model_files.weights_ready(
+                gigaam_model, str(config_mod.MODELS_DIR))
+        except Exception:  # noqa: BLE001 - absent model is a warning
+            ready = False
+        if ready:
+            items.append((OK, "model", "gigaam/" + gigaam_model
+                          + " (in the data folder)"))
+        else:
+            items.append((WARN, "model", "gigaam/" + gigaam_model
+                          + " is not on disk yet"))
+        return items
+    if not name:
+        items.append((WARN, "model", "no Whisper model configured"))
+        return items
     local = os.path.join(str(config_mod.MODELS_DIR), name, "model.bin")
-    if name and os.path.isfile(local):
+    if os.path.isfile(local):
         items.append((OK, "model", name + " (in the data folder)"))
         return items
     try:

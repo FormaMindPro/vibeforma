@@ -114,3 +114,18 @@ def test_source_run_writes_no_report_file(monkeypatch, tmp_path):
     assert doctor.main() in (0, 1)
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_model_items_supports_external_asr_and_gigaam_only(tmp_path):
+    class _CfgMod:
+        MODELS_DIR = str(tmp_path)
+
+    ext = doctor._model_items(
+        {"model": "", "external_asr_url": "http://127.0.0.1:3900"}, _CfgMod)
+    assert ext[0][0] == doctor.OK
+    assert "127.0.0.1:3900" in ext[0][2]
+
+    giga = doctor._model_items(
+        {"model": "", "engine": "gigaam", "gigaam_model": "v4_rnnt"}, _CfgMod)
+    assert giga[0][0] == doctor.WARN
+    assert "gigaam/v4_rnnt" in giga[0][2]

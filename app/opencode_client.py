@@ -866,7 +866,11 @@ def rewrite_dictation(
 
 
 def _extract_assistant_text(parsed: Any) -> str | None:
-    """Return text from the latest completed assistant message in a session."""
+    """Return text from the latest completed assistant message in a session.
+
+    Returns ``None`` while the latest assistant message has not completed yet,
+    and ``""`` when it completed with no text content so polling stops at once.
+    """
     items: Any = parsed.get("data") if isinstance(parsed, dict) else parsed
     if not isinstance(items, list):
         return None
@@ -875,18 +879,17 @@ def _extract_assistant_text(parsed: Any) -> str | None:
             continue
         timing = msg.get("time")
         if not isinstance(timing, dict) or not timing.get("completed"):
-            continue
+            return None
         content = msg.get("content")
         if not isinstance(content, list):
-            continue
+            return ""
         parts: list[str] = []
         for block in content:
             if isinstance(block, dict) and block.get("type") == "text":
                 val = block.get("text")
                 if isinstance(val, str) and val.strip():
                     parts.append(val.strip())
-        if parts:
-            return "\n".join(parts)
+        return "\n".join(parts) if parts else ""
     return None
 
 

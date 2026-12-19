@@ -53,8 +53,9 @@ CANCELLED = 2
 RUNTIME_FILES = ("service.lock", "status.json", "location.json")
 # User data: kept by default, removed with --remove-data. Each of these is
 # written atomically, so a crashed write can leave its .tmp companion.
-DATA_FILES = ("config.json", "history.jsonl", "stats.json", "corrections.json")
-DATA_DIRS = ("models", "logs", "history_audio")
+DATA_FILES = ("config.json", "history.jsonl", "stats.json", "corrections.json",
+              "model_updates.json")
+DATA_DIRS = ("models", "logs", "history_audio", "shots")
 SERVICE_LNK = "VibeForma.lnk"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\VibeForma"
 
@@ -128,21 +129,41 @@ def running_inside_venv(target):
     return _canon(sys.executable).startswith(venv + os.sep)
 
 
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_ERROR_ACCESS_DENIED = 5
+_STILL_ACTIVE = 259
+
+
 def _process_alive(pid):
-    """True when a process with this pid exists on this machine."""
+    """True when a process with this pid exists and has not exited."""
     if pid <= 0:
         return False
-    windll = getattr(ctypes, "windll", None)
-    if windll is not None:
-        # QUERY_LIMITED_INFORMATION (0x1000) needs no rights on one's own
-        # process; a refused query still proves the pid belongs to a live
-        # process, only someone else's.
-        kernel32 = windll.kernel32
-        handle = kernel32.OpenProcess(0x1000, False, pid)
+    if sys.platform == "win32" and hasattr(ctypes, "WinDLL"):
+        # QUERY_LIMITED_INFORMATION needs minimal rights; ACCESS_DENIED still
+        # proves the pid belongs to a live process owned by another account.
+        # GetExitCodeProcess separates a live process from a zombie handle.
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        open_process = kernel32.OpenProcess
+        open_process.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        open_process.restype = ctypes.c_void_p
+        get_exit_code = kernel32.GetExitCodeProcess
+        get_exit_code.argtypes = [ctypes.c_void_p,
+                                  ctypes.POINTER(ctypes.c_uint32)]
+        get_exit_code.restype = ctypes.c_int
+        close_handle = kernel32.CloseHandle
+        close_handle.argtypes = [ctypes.c_void_p]
+        close_handle.restype = ctypes.c_int
+        handle = open_process(_PROCESS_QUERY_LIMITED_INFORMATION, False,
+                              int(pid))
         if handle:
-            kernel32.CloseHandle(handle)
-            return True
-        return kernel32.GetLastError() == 5  # ERROR_ACCESS_DENIED
+            try:
+                code = ctypes.c_uint32(0)
+                if get_exit_code(handle, ctypes.byref(code)):
+                    return code.value == _STILL_ACTIVE
+                return True
+            finally:
+                close_handle(handle)
+        return ctypes.get_last_error() == _ERROR_ACCESS_DENIED
     try:
         os.kill(pid, 0)
     except OSError:
@@ -150,7 +171,7 @@ def _process_alive(pid):
     return True
 
 
-def service_running(target):
+def service_running(target, ignore_pid=0):
     """The pid of a live service for this folder, 0 when none is running.
 
     Both places the service records its pid are read: the SingleInstance
@@ -165,8 +186,9 @@ def service_running(target):
                             AttributeError),
           open(os.path.join(target, "status.json"), encoding="utf-8") as f):
         pids.add(int(json.load(f).get("pid") or 0))
+    ignored = int(ignore_pid or 0)
     for pid in sorted(pids):
-        if pid > 0 and _process_alive(pid):
+        if pid > 0 and pid != ignored and _process_alive(pid):
             return pid
     return 0
 
@@ -198,6 +220,16 @@ def removal_plan(target, keep_data):
         items.append(os.path.join(target, name))
     items.extend(_with_temp(
         os.path.join(target, name) for name in RUNTIME_FILES))
+    sidecars = set()
+    with contextlib.suppress(OSError):
+        for name in os.listdir(target):
+            if (name.startswith("location.") and name.endswith(".json")
+                    and name != "location.json"):
+                sidecars.add(os.path.join(target, name))
+            elif (name.startswith("location.") and name.endswith(".json.tmp")
+                  and name != "location.json.tmp"):
+                sidecars.add(os.path.join(target, name[:-4]))
+    items.extend(_with_temp(sorted(sidecars)))
     if not keep_data:
         items.extend(_with_temp(
             os.path.join(target, name) for name in DATA_FILES))
@@ -263,6 +295,29 @@ def remove_shortcuts(target):
         return "SHORTCUTS_REMOVED" in (result.stdout or "")
     finally:
         os.remove(path)
+
+
+def remove_global_location(target):
+    """Remove %LOCALAPPDATA%\\VibeForma\\location.json if it points to target."""
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or ""
+    if not base:
+        return False
+    path = os.path.join(base, "VibeForma", "location.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    recorded = str(data.get("install_dir") or "").strip()
+    if not recorded or _canon(recorded) != _canon(target):
+        return False
+    try:
+        os.remove(path)
+        return True
+    except OSError:
+        return False
 
 
 def remove_uninstall_entry():
@@ -356,7 +411,7 @@ def main(argv=None):
     data.add_argument("--remove-data", action="store_true",
                       help="remove models, config.json, logs, history and "
                            "statistics too")
-    ap.add_argument("--yes", action="store_true", help="do not ask")
+    ap.add_argument("-y", "--yes", action="store_true", help="do not ask")
     ap.add_argument("--from-batch", action="store_true",
                     help="internal: started by uninstall.cmd, which removes "
                          "itself after the pause")
@@ -408,6 +463,7 @@ def main(argv=None):
     say("Removing the installed files...")
     failed = delete_paths(removal_plan(target, keep), target)
     if not failed:
+        remove_global_location(target)
         # The pass is clean, so the uninstaller's own files can go: the
         # script removes itself here; when a batch is still reading it,
         # uninstall.cmd stays and the batch hands its removal to a detached

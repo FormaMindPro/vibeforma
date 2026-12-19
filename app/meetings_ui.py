@@ -64,6 +64,9 @@ def build_meetings_tab(parent: Any, svc: Any, cfg: dict[str, Any], tr: Any, px: 
         "meeting_ids": [],
         "live_seen": 0,
         "polling": False,
+        "busy": False,
+        "detail_sig": ("", -1, -1, -1, -1),
+        "folder_cache": {},
         "after_id": None,
         "alive": True,
     }
@@ -171,7 +174,35 @@ def build_meetings_tab(parent: Any, svc: Any, cfg: dict[str, Any], tr: Any, px: 
     def _store() -> meetings.MeetingStore:
         return meetings.MeetingStore(meetings.meetings_dir(cfg))
 
+    def _detail_sig(meeting_id: str) -> tuple[str, int, int, int, int]:
+        if not meeting_id:
+            return ("", -1, -1, -1, -1)
+        cache: dict[str, str] = state["folder_cache"]
+        folder = cache.get(meeting_id)
+        if not folder or not os.path.isdir(folder):
+            resolved = _store()._folder_for_id(meeting_id)
+            if not resolved:
+                return (meeting_id, -1, -1, -1, -1)
+            cache[meeting_id] = resolved
+            folder = resolved
+        try:
+            tr_st = os.stat(os.path.join(folder, "transcript.jsonl"))
+            tr_sig = (int(tr_st.st_mtime_ns), int(tr_st.st_size))
+        except OSError:
+            tr_sig = (0, 0)
+        try:
+            nt_st = os.stat(os.path.join(folder, "notes.json"))
+            nt_sig = (int(nt_st.st_mtime_ns), int(nt_st.st_size))
+        except OSError:
+            nt_sig = (0, 0)
+        return (meeting_id, tr_sig[0], tr_sig[1], nt_sig[0], nt_sig[1])
+
+    def _post_ui(fn: Any) -> None:
+        with contextlib.suppress(tk.TclError, RuntimeError):
+            parent.after(0, fn)
+
     def _render_detail(meeting_id: str) -> None:
+        state["detail_sig"] = _detail_sig(meeting_id)
         detail_txt.configure(state="normal")
         detail_txt.delete("1.0", "end")
         if not meeting_id:
@@ -234,6 +265,8 @@ def build_meetings_tab(parent: Any, svc: Any, cfg: dict[str, Any], tr: Any, px: 
             _render_detail(ids[idx])
 
     def _toggle_meeting() -> None:
+        if state["busy"]:
+            return
         getter = getattr(svc, "meeting_status", None)
         st = getter() if callable(getter) else {"active": False}
         if st.get("active"):
@@ -241,26 +274,37 @@ def build_meetings_tab(parent: Any, svc: Any, cfg: dict[str, Any], tr: Any, px: 
             if not callable(stopper):
                 _set_info(tr("meetings.unavailable"), WARN_FG)
                 return
+            state["busy"] = True
             _set_info(tr("meetings.stopping"), DIM)
             toggle_btn.configure(state="disabled")
 
             def _stop_worker() -> None:
-                res = stopper()
+                res: dict[str, Any] = {}
+                err_exc = ""
+                try:
+                    out = stopper()
+                    if isinstance(out, dict):
+                        res = out
+                except Exception as exc:  # noqa: BLE001
+                    err_exc = str(exc)
+
                 def _done() -> None:
+                    state["busy"] = False
                     if not state["alive"]:
                         return
                     toggle_btn.configure(state="normal")
-                    err = str((res or {}).get("error") or "")
+                    err = err_exc or str(res.get("error") or "")
                     if err:
                         _set_info(err, WARN_FG)
                     else:
-                        mid = str((res or {}).get("meeting_id") or "")
+                        mid = str(res.get("meeting_id") or "")
                         if mid:
                             state["selected_id"] = mid
                         _set_info(tr("meetings.stopped_ok"), OK_FG)
                     _refresh_list()
                     _refresh_live()
-                parent.after(0, _done)
+
+                _post_ui(_done)
 
             threading.Thread(target=_stop_worker, daemon=True).start()
             return
@@ -270,17 +314,43 @@ def build_meetings_tab(parent: Any, svc: Any, cfg: dict[str, Any], tr: Any, px: 
             _set_info(tr("meetings.unavailable"), WARN_FG)
             return
         _apply_meeting_cfg()
-        res = starter(title=v_title.get().strip())
-        if not res or not res.get("ok"):
-            _set_info(str((res or {}).get("error") or tr("meetings.start_failed")), ERR_FG)
-            return
-        warn = str(res.get("them_error") or "")
-        if warn:
-            _set_info(tr("meetings.mic_only_warn", error=warn), WARN_FG)
-        else:
-            _set_info(tr("meetings.started_ok"), OK_FG)
-        state["selected_id"] = str(res.get("meeting_id") or "")
-        _refresh_live()
+        title = v_title.get().strip()
+        state["busy"] = True
+        toggle_btn.configure(state="disabled")
+
+        def _start_worker() -> None:
+            res: dict[str, Any] = {"ok": False}
+            err_exc = ""
+            try:
+                out = starter(title=title)
+                if isinstance(out, dict):
+                    res = out
+            except Exception as exc:  # noqa: BLE001
+                err_exc = str(exc)
+
+            def _done() -> None:
+                state["busy"] = False
+                if not state["alive"]:
+                    return
+                toggle_btn.configure(state="normal")
+                if err_exc or not res.get("ok"):
+                    _set_info(
+                        err_exc or str(res.get("error") or tr("meetings.start_failed")),
+                        ERR_FG,
+                    )
+                    return
+                warn = str(res.get("them_error") or "")
+                if warn:
+                    _set_info(tr("meetings.mic_only_warn", error=warn), WARN_FG)
+                else:
+                    _set_info(tr("meetings.started_ok"), OK_FG)
+                state["selected_id"] = str(res.get("meeting_id") or "")
+                _refresh_list()
+                _refresh_live()
+
+            _post_ui(_done)
+
+        threading.Thread(target=_start_worker, daemon=True).start()
 
     toggle_btn = tk.Button(
         controls, text=tr("meetings.start_btn"), command=_toggle_meeting,
@@ -386,33 +456,52 @@ def build_meetings_tab(parent: Any, svc: Any, cfg: dict[str, Any], tr: Any, px: 
         _set_info(tr("meetings.notes_working"), DIM)
 
         def _worker() -> None:
-            local = meeting_notes.build_local_notes(rec)
-            notes = (
-                meeting_notes.summarize_with_opencode(rec, cfg, local_fallback=local)
-                if writer == "opencode"
-                else local
-            )
-            meeting_notes.save_notes(rec.folder, notes)
+            err_msg = ""
+            notes = None
+            try:
+                local = meeting_notes.build_local_notes(rec)
+                notes = (
+                    meeting_notes.summarize_with_opencode(rec, cfg, local_fallback=local)
+                    if writer == "opencode"
+                    else local
+                )
+                meeting_notes.save_notes(rec.folder, notes)
+            except OSError as exc:
+                err_msg = str(exc)
 
             def _done() -> None:
                 if not state["alive"]:
                     return
+                if err_msg or notes is None:
+                    _set_info(err_msg or tr("meetings.unavailable"), ERR_FG)
+                    return
                 _render_detail(mid)
                 _set_info(tr("meetings.notes_done", writer=notes.writer), OK_FG)
 
-            parent.after(0, _done)
+            _post_ui(_done)
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    actions_row1 = tk.Frame(actions, bg=BG)
+    actions_row1.pack(fill="x", pady=(0, px(4)))
+    actions_row2 = tk.Frame(actions, bg=BG)
+    actions_row2.pack(fill="x")
     for label_key, cmd in (
         ("meetings.export_md", lambda: _export("md")),
         ("meetings.export_srt", lambda: _export("srt")),
         ("meetings.export_vtt", lambda: _export("vtt")),
+    ):
+        tk.Button(
+            actions_row1, text=tr(label_key), command=cmd,
+            bg=BUTTON_BG, fg=FG, relief="flat", activebackground=BUTTON_ACTIVE,
+            padx=px(9), pady=px(3), cursor="hand2",
+        ).pack(side="left", padx=(0, px(6)))
+    for label_key, cmd in (
         ("meetings.notes_btn", _make_notes),
         ("meetings.open_folder", _open_folder),
     ):
         tk.Button(
-            actions, text=tr(label_key), command=cmd,
+            actions_row2, text=tr(label_key), command=cmd,
             bg=BUTTON_BG, fg=FG, relief="flat", activebackground=BUTTON_ACTIVE,
             padx=px(9), pady=px(3), cursor="hand2",
         ).pack(side="left", padx=(0, px(6)))
@@ -422,7 +511,7 @@ def build_meetings_tab(parent: Any, svc: Any, cfg: dict[str, Any], tr: Any, px: 
     strip.pack(fill="x", padx=px(18), pady=(0, px(12)))
     tk.Frame(strip, bg=LINE, height=px(1)).pack(fill="x")
     row = tk.Frame(strip, bg=FIELD_BG)
-    row.pack(fill="x", padx=px(10), pady=px(8))
+    row.pack(fill="x", padx=px(10), pady=(px(8), px(4)))
 
     tk.Label(row, text=tr("meetings.retention"), font=("Segoe UI", 9), fg=DIM, bg=FIELD_BG).pack(side="left")
     ret_box = ttk.Combobox(
@@ -438,20 +527,50 @@ def build_meetings_tab(parent: Any, svc: Any, cfg: dict[str, Any], tr: Any, px: 
     writer_box.pack(side="left", padx=(px(6), px(14)))
     writer_box.bind("<<ComboboxSelected>>", lambda _e: _apply_meeting_cfg())
 
+    row2 = tk.Frame(strip, bg=FIELD_BG)
+    row2.pack(fill="x", padx=px(10), pady=(0, px(8)))
+
     tk.Checkbutton(
-        row, text=tr("meetings.save_audio"), variable=v_save_audio,
+        row2, text=tr("meetings.save_audio"), variable=v_save_audio,
         command=_apply_meeting_cfg, bg=FIELD_BG, fg=FG,
         selectcolor=BG, activebackground=FIELD_BG, activeforeground=FG,
         highlightthickness=0, bd=0,
     ).pack(side="left", padx=(0, px(10)))
 
     def _disable_meetings() -> None:
+        getter = getattr(svc, "meeting_status", None)
+        st = getter() if callable(getter) else {"active": False}
+        stopper = getattr(svc, "stop_meeting", None)
+        if st.get("active") and callable(stopper):
+            if state["busy"]:
+                return
+            state["busy"] = True
+            _set_info(tr("meetings.stopping"), DIM)
+            toggle_btn.configure(state="disabled")
+
+            def _stop_and_disable() -> None:
+                with contextlib.suppress(Exception):
+                    stopper()
+
+                def _done() -> None:
+                    state["busy"] = False
+                    if not state["alive"]:
+                        return
+                    toggle_btn.configure(state="normal")
+                    v_enabled.set(False)
+                    _apply_meeting_cfg()
+                    _sync_mode()
+
+                _post_ui(_done)
+
+            threading.Thread(target=_stop_and_disable, daemon=True).start()
+            return
         v_enabled.set(False)
         _apply_meeting_cfg()
         _sync_mode()
 
     tk.Button(
-        row, text=tr("meetings.disable_btn"), command=_disable_meetings,
+        row2, text=tr("meetings.disable_btn"), command=_disable_meetings,
         bg=BUTTON_BG, fg=DIM, relief="flat", activebackground=BUTTON_ACTIVE,
         padx=px(8), pady=px(2), cursor="hand2",
     ).pack(side="right")
@@ -462,11 +581,15 @@ def build_meetings_tab(parent: Any, svc: Any, cfg: dict[str, Any], tr: Any, px: 
         getter = getattr(svc, "meeting_status", None)
         st = getter() if callable(getter) else {"active": False}
         active = bool(st.get("active"))
+        paused = bool(st.get("paused"))
         if active:
-            status_pill.configure(text=tr("meetings.status_recording"), fg=OK_FG)
+            if paused:
+                status_pill.configure(text=tr("mhud.pause_btn"), fg=WARN_FG)
+            else:
+                status_pill.configure(text=tr("meetings.status_recording"), fg=OK_FG)
             toggle_btn.configure(text=tr("meetings.stop_btn"), bg="#B83B3B")
             mid = str(st.get("meeting_id") or "")
-            if mid and state["selected_id"] == mid:
+            if mid and state["selected_id"] == mid and _detail_sig(mid) != state["detail_sig"]:
                 _render_detail(mid)
             if not state["polling"]:
                 state["polling"] = True
@@ -495,7 +618,12 @@ def build_meetings_tab(parent: Any, svc: Any, cfg: dict[str, Any], tr: Any, px: 
                 parent.after_cancel(aid)
 
     def _refresh_all() -> None:
-        if not v_enabled.get():
+        enabled = bool(cfg.get("meetings_enabled", False))
+        if enabled != bool(v_enabled.get()):
+            v_enabled.set(enabled)
+            _sync_mode()
+            return
+        if not enabled:
             _sync_mode()
             return
         _refresh_list()

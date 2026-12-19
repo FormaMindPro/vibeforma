@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 from collections.abc import Callable, Sequence
+from ctypes import wintypes
 from functools import partial
 from typing import Any, TextIO
 
@@ -577,9 +578,25 @@ def build_annotate_hotkey(cfg: dict[str, Any], svc: Service, log: Any) -> Any:
     )
 
 
+def _events_kernel32() -> Any:
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.OpenEventW.restype = wintypes.HANDLE
+    kernel32.SetEvent.argtypes = [wintypes.HANDLE]
+    kernel32.SetEvent.restype = wintypes.BOOL
+    kernel32.CreateEventW.argtypes = [
+        ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateEventW.restype = wintypes.HANDLE
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    return kernel32
+
+
 def _signal_event(name: str) -> bool:
     """Ask the running instance to act; False when its event does not exist."""
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = _events_kernel32()
     handle = kernel32.OpenEventW(_EVENT_MODIFY_STATE, False, name)
     if not handle:
         return False
@@ -591,11 +608,12 @@ def _signal_event(name: str) -> bool:
 
 
 def _create_event(name: str) -> int:
-    return int(ctypes.windll.kernel32.CreateEventW(None, False, False, name))
+    handle = _events_kernel32().CreateEventW(None, False, False, name)
+    return int(handle or 0)
 
 
 def _watch_event(handle: int, callback: Callable[[], None]) -> None:
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = _events_kernel32()
     while kernel32.WaitForSingleObject(handle, _INFINITE) == _WAIT_OBJECT_0:
         callback()
 

@@ -256,6 +256,7 @@ RELEASE = {
     "version": (9, 9, 9),
     "zip": "https://test/VibeForma-9.9.9.zip",
     "sums": "https://test/SHA256SUMS",
+    "bootstrap": "https://test/install.ps1",
 }
 
 
@@ -301,15 +302,21 @@ def _fake_release_bytes(monkeypatch):
     import updater
 
     payload = b"release-bytes"
+    ps1_payload = b"# fake bootstrap\n"
     digest = hashlib.sha256(payload).hexdigest()
+    ps1_digest = hashlib.sha256(ps1_payload).hexdigest()
 
     def fake_download(url, dest, timeout=300):
         if url.endswith(".zip"):
             with open(dest, "wb") as handle:
                 handle.write(payload)
+        elif url.endswith(".ps1"):
+            with open(dest, "wb") as handle:
+                handle.write(ps1_payload)
         else:
             with open(dest, "w", encoding="ascii") as handle:
                 handle.write(digest + "  VibeForma-9.9.9.zip\n")
+                handle.write(ps1_digest + "  install.ps1\n")
 
     monkeypatch.setattr(updater, "download_file", fake_download)
 

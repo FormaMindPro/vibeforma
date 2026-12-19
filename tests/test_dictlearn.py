@@ -286,3 +286,20 @@ def test_a_broken_correction_store_does_not_break_insertion(
     assert svc.live["draft"] == ""
     assert svc.live["last"] == (
         "No insertion point \u2014 the text is in the clipboard")
+
+
+def test_failed_write_shares_path_lock_and_does_not_log_words(tmp_path, caplog):
+    path = tmp_path / "corrections.json"
+    store_a = dictlearn.Corrections(str(path))
+    store_b = dictlearn.Corrections(str(path))
+    assert store_a._lock is store_b._lock
+
+    path.mkdir()  # force OSError on os.replace
+    heard_word = "privateheardword"
+    fixed_word = "privatefixedword"
+    with caplog.at_level("WARNING", logger="dictation"):
+        assert store_a.add(heard_word, fixed_word) == 0
+
+    joined = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert heard_word not in joined
+    assert fixed_word not in joined

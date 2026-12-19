@@ -199,6 +199,7 @@ INSTALLER_TEXTS = {
                      "{available:.1f} GB available"),
         "done": ("Done. Hotkey: Ctrl+Alt+Space (by default). "
                  "Tray icon + monitoring panel are up."),
+        "target_prompt": "Install folder [{target}]: ",
     },
     "ru": {
         "title": "VibeForma - \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0430",
@@ -217,7 +218,7 @@ INSTALLER_TEXTS = {
         "gigaam_where_cpu": ("\u0420\u0430\u0441\u043f\u043e\u0437\u043d\u0430\u0432\u0430\u043d\u0438\u0435 \u043f\u043e\u0439\u0434\u0451\u0442 \u043d\u0430 CPU: \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0449\u0438\u043a "
                              "\u0441\u0442\u0430\u0432\u0438\u0442 CPU-\u0441\u0431\u043e\u0440\u043a\u0443 torch. torch \u0441 CUDA - "
                              "\u043e\u0442\u0434\u0435\u043b\u044c\u043d\u043e\u0435 \u0440\u0435\u0448\u0435\u043d\u0438\u0435."),
-        "cpu_hint": (" CPU \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u0430 - \u0440\u0430\u0441\u043f\u043e\u0437\u043d\u0430\u0432\u0430\u043d\u0438\u0435 \u043f\u043e\u0439\u0434\u0451\u0442 \u043d\u0430 \u043f\u0440\u043e\u0446\u0435\u0441\u0441\u043e\u0440; "
+        "cpu_hint": (" CUDA \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u0430 - \u0440\u0430\u0441\u043f\u043e\u0437\u043d\u0430\u0432\u0430\u043d\u0438\u0435 \u043f\u043e\u0439\u0434\u0451\u0442 \u043d\u0430 \u043f\u0440\u043e\u0446\u0435\u0441\u0441\u043e\u0440; "
                      "small \u043b\u0435\u0433\u0447\u0435, \u0432\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u0435\u0433\u043e \u0432 \u0441\u043f\u0438\u0441\u043a\u0435, \u0435\u0441\u043b\u0438 \u0432\u0430\u0436\u043d\u0430 \u0441\u043a\u043e\u0440\u043e\u0441\u0442\u044c."),
         "gigaam_line": ("\u0427\u0435\u043a\u043f\u043e\u0438\u043d\u0442\u044b GigaAM (v4_rnnt - \u0442\u043e\u0447\u043d\u0435\u0435, v4_ctc - "
                         "\u0431\u044b\u0441\u0442\u0440\u0435\u0435; \u0440\u0443\u0441\u0441\u043a\u0438\u0439 \u0438 \u0430\u043d\u0433\u043b\u0438\u0439\u0441\u043a\u0438\u0439): \u0432\u044b\u0431\u0440\u0430\u043d\u043d\u044b\u0439 \u0441\u043a\u0430\u0447\u0430\u0435\u0442\u0441\u044f \u0441\u0435\u0439\u0447\u0430\u0441, \u043e\u0441\u0442\u0430\u043b\u044c\u043d\u044b\u0435 - \u043f\u0440\u0438 \u043f\u0435\u0440\u0432\u043e\u043c \u0432\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0438; \u0432\u043a\u043b\u044e\u0447\u0430\u0435\u0442\u0441\u044f \u0432 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0430\u0445 \u203a "
@@ -251,6 +252,7 @@ INSTALLER_TEXTS = {
                      "\u0441\u0432\u043e\u0431\u043e\u0434\u043d\u043e {available:.1f} \u0413\u0411"),
         "done": ("\u0413\u043e\u0442\u043e\u0432\u043e. \u0413\u043e\u0440\u044f\u0447\u0430\u044f \u043a\u043b\u0430\u0432\u0438\u0448\u0430: Ctrl+Alt+Space (\u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e). "
                  "\u0418\u043a\u043e\u043d\u043a\u0430 \u0432 \u0442\u0440\u0435\u0435 \u0438 \u043f\u0430\u043d\u0435\u043b\u044c \u043c\u043e\u043d\u0438\u0442\u043e\u0440\u0438\u043d\u0433\u0430 \u0437\u0430\u043f\u0443\u0449\u0435\u043d\u044b."),
+        "target_prompt": "\u041f\u0430\u043f\u043a\u0430 \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 [{target}]: ",
     },
 }
 
@@ -284,8 +286,8 @@ def choose_target(ask=None, interactive=None):
     if not tty:
         return DEFAULT_TARGET
     asker = input if ask is None else ask
-    question = (f"Папка установки"
-                f" [{DEFAULT_TARGET}]: ")
+    question = installer_text(installer_language(), "target_prompt",
+                              target=DEFAULT_TARGET)
     try:
         answer = asker(question)
     except EOFError:
@@ -923,8 +925,8 @@ def looks_like_install(target):
 # detached cleanup is still pending. Tests assert this set against
 # uninstall.py so the promise and the installer cannot drift apart (F76).
 KEEP_DATA_FILES = ("config.json", "history.jsonl", "stats.json",
-                   "corrections.json")
-KEEP_DATA_DIRS = ("models", "logs", "history_audio")
+                   "corrections.json", "model_updates.json")
+KEEP_DATA_DIRS = ("models", "logs", "history_audio", "shots")
 KEEP_DATA_LEFTOVERS = ("uninstall.cmd", "uninstall.py")
 
 
@@ -1024,6 +1026,67 @@ def check_disk(target, models, available=None):
         raise InstallError(
             f"not enough free space: {need / 1024 ** 3:.1f} GB needed, {available / 1024 ** 3:.1f} GB available")
     return available
+
+
+def choice_from_config(target, dry_run, log,
+                       local_checker=None):
+    """Read an existing config.json and return (choice, local_model)."""
+    import json as _json
+
+    from install_core import MODELS
+
+    cfg_path = os.path.join(target, "config.json")
+    cfg_data = None
+    if os.path.exists(cfg_path):
+        try:
+            with open(cfg_path, encoding="utf-8") as f:
+                loaded = _json.load(f)
+            if isinstance(loaded, dict):
+                cfg_data = loaded
+        except (OSError, ValueError):
+            cfg_data = None
+    if cfg_data is None:
+        return {}, False
+    configured = cfg_data.get("model")
+    cfg_engine = str(cfg_data.get("engine") or "").strip().lower()
+    cfg_gigaam = str(cfg_data.get("gigaam_model") or "").strip()
+    cfg_ext_url = str(cfg_data.get("external_asr_url") or "").strip()
+    checker = local_checker or model_is_local
+    if configured in MODELS:
+        log.write(f"Existing config found - model {configured}")
+        return {"models": [configured], "model": configured,
+                "gigaam_model": "", "language": ""}, False
+    if configured and not dry_run and checker(configured):
+        log.write(f"Existing config found - local model {configured}")
+        return {"models": [], "model": configured,
+                "gigaam_model": "", "language": ""}, True
+    if not configured and cfg_ext_url:
+        log.write(f"Existing config found - external ASR {cfg_ext_url}")
+        return {"models": [], "model": "",
+                "gigaam_model": cfg_gigaam, "language": "",
+                "external_asr_url": cfg_ext_url}, False
+    if not configured and cfg_engine == "gigaam":
+        gigaam_entry = by_id(cfg_gigaam)
+        if gigaam_entry is not None and gigaam_entry.engine == "gigaam":
+            log.write(f"Existing config found - GigaAM model {cfg_gigaam}")
+            return {"models": [cfg_gigaam], "model": "",
+                    "gigaam_model": cfg_gigaam, "language": ""}, False
+        log.write("Existing config found - GigaAM-only install")
+        return {"models": [], "model": "",
+                "gigaam_model": cfg_gigaam, "language": ""}, False
+    return {}, False
+
+
+def check_not_running(target, ignore_pid=0):
+    """Refuse to modify an existing install while its service is alive."""
+    from uninstall import service_running
+
+    pid = service_running(target, ignore_pid=ignore_pid)
+    if pid:
+        raise InstallError(
+            f"the VibeForma service is running (pid {pid}); "
+            "exit it from the tray and run the installer again")
+    return 0
 
 
 def check_writable(target):

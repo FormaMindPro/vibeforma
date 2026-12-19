@@ -32,7 +32,7 @@
   <a href="https://github.com/FormaMindPro/vibeforma/issues">Issues</a>
 </p>
 
-> **VibeForma 0.6.5** passes the English-only release check and adds the opt-in Meetings core (`app/meetings.py`, `app/meeting_notes.py`); includes 2-step multi-monitor screenshot drawing, direct `CF_DIB` clipboard paste, vector pencil HUD button, and 4 OpenCode V2 workflow upgrades. See [What's new](#whats-new-in-065).
+> **VibeForma 0.6.9** delivers a full deep-audit hardening pass (69 fixes across security, updater, installer, GigaAM batch decoding, VoiceStudio external ASR, HTTP API routing, Meetings WASAPI capture, UI/HUD, Win32 64-bit ABI, CI, and docs). See [What's new](#whats-new-in-069).
 
 ## What is VibeForma
 
@@ -57,6 +57,28 @@ The same app transcribes audio and video files, including whole folders, on the 
 | Integrations | CLI, MCP server for AI agents, local HTTP API on `127.0.0.1`, OpenAI-compatible endpoint, job API, stdin hook |
 | Own archive | dictionary, snippets, application profiles, history (opt-in, its sound a separate opt-in, per-entry re-recognition), statistics — files next to `config.json` |
 | Price | free and open source, MIT |
+
+## What's new in 0.6.9
+
+- **Security & updater hardening:** verifies the release `install.ps1` asset against `SHA256SUMS`, blocks non-HTTPS redirects, hardens named-pipe DACL and `uninstall.cmd` path quoting, excludes copied API tokens from Windows Clipboard History, and removes plaintext words from `dictlearn` failure logs.
+- **Core, API & VoiceStudio reliability:** fixes pinned `/gigaam/v1` routing, `external_asr_url` startup/invalidation/`model=""` handling, per-app OpenCode profile preservation, GigaAM batch `torch.inference_mode()` + `<320`-sample filtering, `HoldHotkey` on non-Latin layouts, and `Recorder._q` cleanup.
+- **Meetings, UI & Win32:** fixes cross-thread WASAPI loopback teardown, corrupt JSON/JSONL resilience, 3-letter root stemming, 64-bit `winfx.py` signatures, annotation toolbar sizing, tray update menu crash, `Ctrl+K` interception, high-DPI sizing, and `release.yml` CI gates.
+
+## What's new in 0.6.8
+
+- **Background `wetext` prewarm (`app/textclean.py`, `app/vibeforma/service.py`).** Warms the configured `text_cleanup` normalizer in a daemon thread once the service reaches `idle` (fail-open when `wetext` is absent, skipped when disabled). First spoken number drops from `564 ms` to `6.8 ms` (~83× faster).
+- **Cached Win32 `ctypes` bindings (`app/insert.py`).** Reuses module-cached `user32`/`kernel32` signatures across clipboard and window queries.
+
+## What's new in 0.6.7
+
+- **Meetings full-text search & standalone CLI (`app/meeting_search.py`, `app/meetings_cli.py`).** Search transcripts and notes with exact phrases, RU/EN prefix stemming, fuzzy matching, and date bounds (`--since`/`--from`/`--to`). CLI supports `list`, `show`, `chapters`, `search`, and `export --format md|srt|vtt` with `--json` and stable exit codes (`0`/`2`/`3`).
+- **Read-only Meetings MCP tools (`app/vibeforma/mcp_server.py`).** Adds `vibeforma_meetings_list`, `vibeforma_meeting_search`, `vibeforma_meeting_transcript`, `vibeforma_meeting_notes`, and `vibeforma_meeting_chapters` (8 MCP tools total).
+
+## What's new in 0.6.6
+
+- **Live dual-stream Meetings capture (`app/meeting_capture.py`).** Captures microphone (`You`) and default output loopback (`Them`) simultaneously with energy chunking, automatic reconnect, and clean `pause()`/`resume()` for dictation priority.
+- **Portrait floating Meetings HUD (`app/meeting_hud.py`).** Borderless topmost panel (`348×560`) with dual audio meters, live search, saved meeting picker, and `MD`/`SRT`/`Notes`/`Folder` actions.
+- **Meetings Settings tab (`app/meetings_ui.py`) & UX polish (`app/settings_window.py`).** Adds the eleventh Settings tab (`Meetings`), global `Ctrl+K` quick-jump bar, collapsed setup cards, and Output transform live preview.
 
 ## What's new in 0.6.5
 
@@ -154,7 +176,7 @@ The bootstrap installs released builds only: when no release zip can be download
 | Local HTTP API | Off by default; `127.0.0.1` only; a token; one listener with three entries - `/v1` on the active engine, `/whisper/v1` on Whisper, `/gigaam/v1` on GigaAM; `/health`, `/transcribe` on `/v1`, an OpenAI-compatible `/v1/audio/transcriptions` and a `/jobs` queue on every entry; `/jobs`, `/v1` and the CLI take `prompt`, `word_timestamps` and `clip_timestamps`; `verbose_json` carries segment confidence and a top-level `words[]`; discovery through `location.json`. |
 | CLI | `--toggle`, `--cancel`, `--status`, `--transcribe`, `--transcribe-folder`, `--cancel-batch`, `--prompt`, `--words`, `--clip`, `--doctor`, `--selftest`, `--help`; talks to the running service over a named pipe. |
 | Hook | `hook_command` receives the recognized text on stdin, without a shell, with a 1–30 s timeout; a failure never affects insertion. |
-| Settings | Tabs for Recording, Hotkeys, Model & language, Dictionary, Snippets, History, Statistics, Appearance and System; Recording carries the sound source and **Recognition quality**, Model & language carries the local folder list, the Dictionary tab carries **Application profiles**, and the System tab carries **AI and automation**. Changes apply to the live service. `text_cleanup`, `dictation_context`, `history_audio`, `continuous`, `system_recordings_dir` and `actions` live in `config.json` for now. |
+| Settings | Eleven tabs: Recording, Hotkeys, Model & language, Dictionary, Snippets, History, Meetings, Statistics, Appearance, Connection and System; Recording carries the sound source and **Recognition quality**, Model & language carries the local folder list, Dictionary carries **Application profiles**, Meetings manages live dual-stream capture/export/retention, Connection exposes the API channels, External ASR and OpenCode V2, and System carries **AI and automation**. Changes apply to the live service. `text_cleanup`, `dictation_context`, `history_audio`, `continuous`, `system_recordings_dir` and `actions` live in `config.json` for now. |
 | Tray | Pause, input device, model, recognition language, history, re-recognize the last dictation, undo last insert, diagnostics and the logs folder; autostart with Windows. |
 | Privacy | Local recognition, no accounts, no telemetry; logs without dictated text or window titles; the network only for the model download and optional update checks; history sound is opt-in and stays in the data folder. |
 | Updates | A background check every 2 h (configurable, can be switched off); the running version and a **Check for updates** button in the settings header since 0.4.3; a newer release is offered, not forced; release notes in the notification; the archive is verified against `SHA256SUMS` before anything is unpacked; an update waits while a recording or a file job is running and retries by itself in `auto` mode; one click keeps your data. |
@@ -209,7 +231,7 @@ Legend: **n/v** means no public confirmation was found in the listed sources at 
 - **Punctuation is the Whisper model's.** There is no separate punctuation model: Silero text enhancement is not included because its license is non-commercial, the dependency and model add about 219 MB, and Russian quality was not confirmed (ADR 0001). Numbers come from the optional cleanup, filler words and capitals from its rules.
 - **GigaAM's v4 checkpoints cover Russian and English, and Multilingual-v2 covers 21 languages — not Whisper's ~99.** A fixed language outside the chosen checkpoint's set rolls back to Whisper. Its segments carry no confidence or silence probability, so its doubtful words are not flagged for review; its file jobs now carry word-level timestamps and a `clip_timestamps` range but no prompt (`prompt_unavailable`), while the synchronous `/v1/audio/transcriptions` still accepts only `json` and `text` from it and refuses `word_timestamps` and `clip_timestamps`; the quality presets (beam/temperature), hotwords and the language hint stay Whisper's. Its weights (464 MB for a v4 checkpoint, 1.57 GB for Multilingual-v2) are a separate download. The installer step needs Python 3.11+ on the venv and about 1.6 GB of disk for torch; below 3.11 the engine is simply not installed.
 - **Two interface languages.** English and Russian. Commercial help centers cover many more.
-- **No meetings, summaries, teams or billing.** Superwhisper, Wispr Flow and Descript cover scenarios VibeForma does not.
+- **No team workspaces, calendar bots or billing.** VibeForma includes opt-in local dual-stream Meetings (capture, search, CLI, notes and read-only MCP tools), but it does not ship cloud meeting bots, shared team workspaces, calendars or billing.
 - **No cloud models.** Everything runs on the local machine, so a very weak CPU or GPU means slower recognition; cloud products offload that cost.
 - **No mobile.** Dictation happens at a Windows desk.
 - **A smaller ecosystem and a shorter track record.** The project is young; the commercial products have years of releases and larger support teams.
@@ -220,7 +242,7 @@ Legend: **n/v** means no public confirmation was found in the listed sources at 
 - **You work on Windows and want local dictation everywhere** → VibeForma. Start with [Quick start](#quick-start).
 - **You need macOS or Linux** → Handy, VoiceInk (macOS) or Whispering.
 - **You need to transcribe recorded files** → VibeForma for local files and folder batches; Buzz or Whispering for transcription-first batch work.
-- **You want meetings, summaries and mobile apps** → Superwhisper, Wispr Flow or Descript.
+- **You want cloud meeting bots, team workspaces or mobile apps** → Superwhisper, Wispr Flow or Descript.
 - **You are building an editor or agent integration** → VibeForma's [MCP server](#connecting-an-ai-agent-mcp), [local API](#local-http-api-off-by-default) and [command line](#command-line-and-external-hook), or a commercial API service.
 - **You need an engine, not an app** → whisper.cpp or faster-whisper directly.
 
@@ -274,7 +296,7 @@ Base dependencies only come from `app/requirements.txt`; the CUDA wheels (`nvidi
 
 If the old `%LOCALAPPDATA%\WhisperDictation` folder is found, its `config.json` (with `hotwords`) and downloaded `models` are copied into the new install, and the old desktop/startup/Start menu shortcuts are removed — so two copies never autostart. The old folder itself is copied, not deleted: remove it after the new version starts cleanly.
 
-Before writing anything it checks Windows 10 build 1809+, x64/ARM64, Python 3.10–3.14, free space (model + 4 GB) and the target — an empty folder, an existing VibeForma install, or a folder marked by `.vibeforma-install.json` from a previous run. System folders, Program Files, drive roots and the profile root are refused. The first failed step stops the chain: no shortcuts, no config, no launch. A failed first install removes its folder; an existing install is restored from a backup. `install.log` (default `%LOCALAPPDATA%\VibeForma\logs`, override with `--log`) records every step, command and error tail, and the console prints its path. Re-running continues from the failed step — the venv, model and config already in place are reused.
+Before writing anything it checks Windows 10 build 1809+, x64/ARM64, Python 3.10–3.14, free space (model + 6 GB) and the target — an empty folder, an existing VibeForma install, or a folder marked by `.vibeforma-install.json` from a previous run. System folders, Program Files, drive roots and the profile root are refused. The first failed step stops the chain: no shortcuts, no config, no launch. A failed first install removes its folder; an existing install is restored from a backup. `install.log` (default `%LOCALAPPDATA%\VibeForma\logs`, override with `--log`) records every step, command and error tail, and the console prints its path. Re-running continues from the failed step — the venv, model and config already in place are reused.
 
 Installer flags:
 
@@ -284,6 +306,7 @@ Installer flags:
 | `--models <ids>` | the language models to download, at most one per engine, comma-separated (`large-v3-turbo,v4_rnnt`); closes the question like `--model` |
 | `--input-device <name>` | default microphone: a device name or its substring; an empty value is the system default; closes the question |
 | `--language <code>` | recognition language; default: your Windows locale, `en` when it has no matching code |
+| `--external-asr-url <url>` | point Whisper at an existing OpenAI-compatible ASR server (e.g. VoiceStudio at `http://127.0.0.1:3900`) and skip downloading local Whisper weights |
 | `--target <folder>` | service folder (default `%LOCALAPPDATA%\VibeForma`) |
 | `--dry-run` | print the plan, execute nothing |
 | `--cpu` | force CPU (int8) even with CUDA present |
@@ -384,7 +407,7 @@ An MCP client starts `%LOCALAPPDATA%\VibeForma\mcp.cmd` as a stdio server:
 }
 ```
 
-The server reads `location.json` for the actual port and `config.json` for the token, so nothing has to be hardcoded. It exposes `vibeforma_capabilities`, `vibeforma_transcribe_file` and `vibeforma_job_status`; transcription queues the file through `/jobs` and returns the text when the job finishes, and the tool accepts `prompt`, `word_timestamps` and `clip_timestamps`, with the job status reporting the applied contract. The local API must be on: without it the server answers with a named refusal. The service itself stays loopback-only — the MCP server adds no listener and never sends the token anywhere.
+The server reads `location.json` for the actual port and `config.json` for the token, so nothing has to be hardcoded. It exposes 8 tools: `vibeforma_capabilities`, `vibeforma_transcribe_file`, `vibeforma_job_status`, and five offline-safe read-only Meetings tools (`vibeforma_meetings_list`, `vibeforma_meeting_search`, `vibeforma_meeting_transcript`, `vibeforma_meeting_notes`, `vibeforma_meeting_chapters`); transcription queues the file through `/jobs` and returns the text when the job finishes, and the tool accepts `prompt`, `word_timestamps` and `clip_timestamps`, with the job status reporting the applied contract. The local API must be on for transcription tools (the five Meetings tools read directly from the meetings folder). The service itself stays loopback-only — the MCP server adds no listener and never sends the token anywhere.
 
 ## File transcription
 
@@ -498,8 +521,20 @@ app/
   insert.py            text insertion (Shift+Insert/Ctrl+V), clipboard restore, focus
   hotkey.py            global hotkey (pynput)
   tray.py              tray icon and menu (pystray)
+  annotate.py          multi-monitor screenshot capture, drawing editor and clipboard/file output
+  external_asr.py      OpenAI-compatible external ASR client (VoiceStudio preset)
+  opencode_client.py   opt-in OpenCode V2 loopback post-ASR rewriting client
+  meetings.py          local dual-stream meeting store, exports and _trash retention
+  meetings_cli.py      standalone CLI for list/show/chapters/search/export without the service
+  meetings_ui.py       Meetings Settings tab (tkinter)
+  meeting_capture.py   live mic + WASAPI loopback dual-stream capture
+  meeting_hud.py       portrait floating Meetings panel (tkinter)
+  meeting_notes.py     local heuristic chapters/summary and optional OpenCode V2 notes writer
+  meeting_search.py    full-text meeting search (exact phrase, RU/EN stemming, fuzzy)
   hud.py               monitoring panel (tkinter, own thread)
-  settings_window.py   settings dialog (tkinter)
+  settings_window.py   settings dialog (tkinter, 11 sections)
+  window_layout.py     shared geometry and monitor placement helpers
+  winfx.py             Win32 DPI, rounding and window styling helpers
   doctor.py            support report: --doctor, tray/settings diagnostics
   config.py            config.json, defaults, device lookup, CUDA DLL bootstrap
   i18n.py              UI strings loader (locales/*.json, en fallback)
@@ -508,11 +543,16 @@ app/
   requirements.txt     base dependencies (no CUDA wheels)
   requirements-cuda.txt  base + CUDA wheels, used only on CUDA machines
   requirements-gigaam.txt  torch, torchaudio and the GigaAM package deps (CPU index, hashed)
+  mcp.cmd              MCP stdio server launcher for AI agents
   run.cmd              launcher: no args -> pythonw main.py; args -> python.exe main.py
   uninstall.cmd        uninstaller entry point
   uninstall.py         uninstaller (stdlib): shortcuts, Settings > Apps, files
 install.cmd            one-click installer
-install.py             installer (python, stdlib)
+install.py             installer entry point (python, stdlib)
+install_core.py        installer transaction, validation and orchestration
+install_env.py         installer environment probes, Python/GPU/disk checks
+install_steps.py       installer step implementations (venv, deps, models, shortcuts)
+install_system.py      installer Windows registry, shortcuts and Apps entry helpers
 ```
 
 ## Troubleshooting

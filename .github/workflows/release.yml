@@ -5,13 +5,19 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.6.8)"
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  windows-test:
+    name: windows-latest / python 3.12
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -22,15 +28,51 @@ jobs:
           cache-dependency-path: requirements-dev.txt
 
       - name: Install dev tools
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+
+      - name: Tests (Windows)
+        run: python -m pytest -q --cov
+
+  release:
+    needs: windows-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install PortAudio (Linux)
+        run: sudo apt-get update && sudo apt-get install -y libportaudio2
+
+      - name: Install dev tools
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+
+      - name: Check tag matches VERSION
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          RELEASE_TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          VERSION=$(python -c "import re; print(re.search(r'VERSION = \"([^\"]+)\"', open('app/config.py').read()).group(1))")
+          test "$RELEASE_TAG" = "v$VERSION" || { echo "tag $RELEASE_TAG != v$VERSION"; exit 1; }
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Check version parity
+        run: python tools/check_version.py "${{ steps.tag.outputs.version }}"
+
+      - name: Ruff baseline gate
+        run: python tools/ruff_gate.py
+
+      - name: Type check (strict, service package)
+        run: python -m mypy
 
       - name: Tests
         run: python -m pytest -q -m "not windows"
-
-      - name: Check tag matches VERSION
-        run: |
-          VERSION=$(python -c "import re; print(re.search(r'VERSION = \"([^\"]+)\"', open('app/config.py').read()).group(1))")
-          test "$GITHUB_REF_NAME" = "v$VERSION" || { echo "tag $GITHUB_REF_NAME != v$VERSION"; exit 1; }
 
       - name: Build release artifact
         run: python tools/build_release.py --out dist
@@ -71,6 +113,7 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.tag.outputs.tag }}
           body_path: dist/RELEASE_NOTES.md
           files: |
             dist/VibeForma-*.zip

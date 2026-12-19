@@ -188,7 +188,8 @@ def gpu_state(timeout: float = 2.0) -> str:
     try:
         result = subprocess.run(  # noqa: S603 - a fixed local query, no shell
             [executable, *GPU_QUERY],
-            capture_output=True, text=True, timeout=timeout, check=False)
+            capture_output=True, text=True, timeout=timeout, check=False,
+            creationflags=0x08000000 if os.name == "nt" else 0)
     except (OSError, subprocess.SubprocessError):
         return GPU_UNAVAILABLE
     lines = (result.stdout or "").strip().splitlines()

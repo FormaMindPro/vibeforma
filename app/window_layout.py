@@ -38,10 +38,12 @@ def fit_size(req_w: int, req_h: int, screen_w: int, screen_h: int,
     leaves room for the taskbar and keeps the window draggable. The minimum
     wins over both caps so a tiny screen still shows the dialog.
     """
-    min_w = round(MIN_W * scale)
-    min_h = round(MIN_H * scale)
-    room_w = max(min_w, screen_w - round(SCREEN_MARGIN_X * scale))
-    room_h = max(min_h, screen_h - round(SCREEN_MARGIN_Y * scale))
+    margin_x = round(SCREEN_MARGIN_X * scale)
+    margin_y = round(SCREEN_MARGIN_Y * scale)
+    room_w = max(1, screen_w - margin_x)
+    room_h = max(1, screen_h - margin_y)
+    min_w = min(round(MIN_W * scale), room_w)
+    min_h = min(round(MIN_H * scale), room_h)
     cap_h = max(min_h, round(PREFERRED_H * scale))
     return (min(max(min_w, int(req_w)), room_w),
             min(max(min_h, int(req_h)), room_h, cap_h))

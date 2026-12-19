@@ -19,6 +19,8 @@ def tokens_to_transcription(tokenizer, token_ids, token_frames, frame_shift=None
 
 def compute_frame_shift(audio_length_samples: int, seq_len: int) -> float:
     """Compute frame shift (seconds per encoder frame)."""
+    if seq_len <= 0:
+        return 0.0
     return audio_length_samples / SAMPLE_RATE / seq_len
 
 

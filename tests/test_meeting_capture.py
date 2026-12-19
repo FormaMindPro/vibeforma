@@ -159,3 +159,82 @@ def test_dual_capture_pause_and_resume_preserves_clock() -> None:
     assert abs(cap.elapsed_s() - 5.0) < 0.05
     cap.stop()
 
+
+def test_loopback_falls_back_to_mono_and_skips_external_exit() -> None:
+    import threading
+    import time
+
+    calls: list[tuple[int, int]] = []
+    exit_threads: list[int] = []
+    enter_thread: list[int] = []
+    empty_seen = threading.Event()
+    record_calls = [0]
+
+    class _FakeRec:
+        def __enter__(self) -> _FakeRec:
+            enter_thread.append(threading.get_ident())
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            exit_threads.append(threading.get_ident())
+
+        def record(self, numframes: int) -> np.ndarray:
+            record_calls[0] += 1
+            if record_calls[0] == 1:
+                empty_seen.set()
+                return np.zeros((0, 1), dtype=np.float32)
+            time.sleep(0.01)
+            return np.zeros((numframes, 1), dtype=np.float32)
+
+    class _FakeMic:
+        def recorder(self, samplerate: int, channels: int) -> _FakeRec:
+            calls.append((samplerate, channels))
+            if channels == 2:
+                raise RuntimeError("stereo not supported")
+            return _FakeRec()
+
+    class _FakeStream:
+        def stop(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    cap = meeting_capture.DualMeetingCapture(
+        lambda *_args: None,
+        mic_opener=lambda _cb: _FakeStream(),
+        loopback_factory=lambda: (_FakeMic(), "BT HFP"),
+    )
+    cap.start()
+    assert empty_seen.wait(timeout=2.0)
+    cap.stop()
+    assert (48000, 2) in calls
+    assert (48000, 1) in calls
+    # __exit__ must only be called once, from the thread that called __enter__.
+    assert len(exit_threads) == 1
+    assert exit_threads == enter_thread
+
+
+def test_loopback_generation_event_prevents_clear_race() -> None:
+    import threading
+
+    seen_events: list[threading.Event] = []
+    cap = meeting_capture.DualMeetingCapture(
+        lambda *_args: None,
+        mic_opener=lambda _cb: type(
+            "_S", (), {"stop": lambda self: None, "close": lambda self: None}
+        )(),
+        loopback_factory=lambda: (_ for _ in ()).throw(RuntimeError("offline")),
+    )
+    cap.start()
+    seen_events.append(cap._stopping)
+    cap.pause()
+    assert seen_events[0].is_set() is True
+    cap.resume()
+    seen_events.append(cap._stopping)
+    assert seen_events[0] is not seen_events[1]
+    assert seen_events[0].is_set() is True
+    assert seen_events[1].is_set() is False
+    cap.stop()
+    assert seen_events[1].is_set() is True
+

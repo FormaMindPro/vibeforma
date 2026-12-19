@@ -280,20 +280,27 @@ def test_source_checkout_is_reported_instead_of_installing(monkeypatch):
 
 def test_prepare_update_verifies_the_downloaded_hash(monkeypatch):
     payload = b"release-bytes"
+    ps1_payload = b"# bootstrap\n"
     digest = hashlib.sha256(payload).hexdigest()
+    ps1_digest = hashlib.sha256(ps1_payload).hexdigest()
 
     def fake_download(url, dest, timeout=300):
         if url.endswith(".zip"):
             with open(dest, "wb") as handle:
                 handle.write(payload)
+        elif url.endswith(".ps1"):
+            with open(dest, "wb") as handle:
+                handle.write(ps1_payload)
         else:
             with open(dest, "w", encoding="ascii") as handle:
                 handle.write(digest + "  VibeForma-9.9.9.zip\n")
+                handle.write(ps1_digest + "  install.ps1\n")
 
     monkeypatch.setattr(updater, "download_file", fake_download)
     svc = service("notify")
     rel = dict(RELEASE, zip="https://test/VibeForma-9.9.9.zip",
-               sums="https://test/SHA256SUMS")
+               sums="https://test/SHA256SUMS",
+               bootstrap="https://test/install.ps1")
 
     zip_path, sums_path = svc._prepare_update(rel)
     folder = os.path.dirname(zip_path)
@@ -301,6 +308,8 @@ def test_prepare_update_verifies_the_downloaded_hash(monkeypatch):
         assert os.path.basename(zip_path) == "VibeForma-9.9.9.zip"
         assert os.path.basename(sums_path) == updater.SUMS_NAME
         assert updater.verify_sha256(zip_path, digest)
+        assert updater.verify_sha256(
+            os.path.join(folder, updater.BOOTSTRAP_NAME), ps1_digest)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     assert not os.path.isdir(folder)
@@ -314,6 +323,9 @@ def test_prepare_update_rejects_a_mismatch_and_cleans_up(monkeypatch):
         if url.endswith(".zip"):
             with open(dest, "wb") as handle:
                 handle.write(b"release-bytes")
+        elif url.endswith(".ps1"):
+            with open(dest, "wb") as handle:
+                handle.write(b"# bootstrap\n")
         else:
             with open(dest, "w", encoding="ascii") as handle:
                 handle.write("0" * 64 + "  VibeForma-9.9.9.zip\n")
@@ -321,9 +333,41 @@ def test_prepare_update_rejects_a_mismatch_and_cleans_up(monkeypatch):
     monkeypatch.setattr(updater, "download_file", fake_download)
     svc = service("notify")
     rel = dict(RELEASE, zip="https://test/VibeForma-9.9.9.zip",
-               sums="https://test/SHA256SUMS")
+               sums="https://test/SHA256SUMS",
+               bootstrap="https://test/install.ps1")
 
     with pytest.raises(ValueError, match="SHA256 mismatch"):
+        svc._prepare_update(rel)
+
+    assert seen
+    assert not any(os.path.isdir(folder) for folder in seen)
+
+
+def test_prepare_update_rejects_a_bootstrap_mismatch_and_cleans_up(monkeypatch):
+    payload = b"release-bytes"
+    digest = hashlib.sha256(payload).hexdigest()
+    seen = []
+
+    def fake_download(url, dest, timeout=300):
+        seen.append(os.path.dirname(dest))
+        if url.endswith(".zip"):
+            with open(dest, "wb") as handle:
+                handle.write(payload)
+        elif url.endswith(".ps1"):
+            with open(dest, "wb") as handle:
+                handle.write(b"tampered")
+        else:
+            with open(dest, "w", encoding="ascii") as handle:
+                handle.write(digest + "  VibeForma-9.9.9.zip\n")
+                handle.write("0" * 64 + "  install.ps1\n")
+
+    monkeypatch.setattr(updater, "download_file", fake_download)
+    svc = service("notify")
+    rel = dict(RELEASE, zip="https://test/VibeForma-9.9.9.zip",
+               sums="https://test/SHA256SUMS",
+               bootstrap="https://test/install.ps1")
+
+    with pytest.raises(ValueError, match="install.ps1"):
         svc._prepare_update(rel)
 
     assert seen
@@ -335,6 +379,15 @@ def test_prepare_update_requires_the_sums_asset(monkeypatch):
     rel = dict(RELEASE, zip="https://test/VibeForma-9.9.9.zip")
 
     with pytest.raises(ValueError, match="SHA256SUMS"):
+        svc._prepare_update(rel)
+
+
+def test_prepare_update_requires_the_bootstrap_asset(monkeypatch):
+    svc = service("notify")
+    rel = dict(RELEASE, zip="https://test/VibeForma-9.9.9.zip",
+               sums="https://test/SHA256SUMS")
+
+    with pytest.raises(ValueError, match="install.ps1"):
         svc._prepare_update(rel)
 
 
@@ -460,10 +513,18 @@ def test_locales_name_installed_but_not_restarted_in_both_languages():
         assert by_hand in ru[key]
 
 
-def _bootstrap_call(svc, monkeypatch):
+def _bootstrap_call(svc, monkeypatch, tmp_path):
     """One bootstrap round with a fake Popen; returns the Popen call."""
     seen = {}
     done = threading.Event()
+    work = tmp_path / "upd"
+    work.mkdir()
+    zip_path = work / "VibeForma-9.9.9.zip"
+    sums_path = work / "SHA256SUMS"
+    bootstrap_path = work / updater.BOOTSTRAP_NAME
+    zip_path.write_bytes(b"zip")
+    sums_path.write_text("", encoding="ascii")
+    bootstrap_path.write_text("# ok\n", encoding="ascii")
 
     class _Proc:
         pid = 4242
@@ -479,8 +540,7 @@ def _bootstrap_call(svc, monkeypatch):
 
     monkeypatch.setattr(update_ops.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(svc, "_prepare_update",
-                        lambda rel: ("C:/fake/VibeForma-9.9.9.zip",
-                                     "C:/fake/SHA256SUMS"))
+                        lambda rel: (str(zip_path), str(sums_path)))
     monkeypatch.setattr(svc, "_source_checkout", lambda: False)
     monkeypatch.setattr(svc, "_restart_after_update",
                         lambda tag: done.set())
@@ -492,27 +552,30 @@ def _bootstrap_call(svc, monkeypatch):
     return seen
 
 
-def test_the_configured_model_travels_to_the_bootstrap(monkeypatch):
+def test_the_configured_model_travels_to_the_bootstrap(monkeypatch, tmp_path):
     """With a catalog model named, the installer takes it and
     opens no setup dialog."""
     svc = service("notify")
     svc.cfg["model"] = "large-v3-turbo"
 
-    seen = _bootstrap_call(svc, monkeypatch)
+    seen = _bootstrap_call(svc, monkeypatch, tmp_path)
 
     assert seen["env"][updater.UPDATE_MODEL_ENV] == "large-v3-turbo"
+    assert seen["env"][updater.UPDATE_PARENT_PID_ENV] == str(os.getpid())
+    assert seen["env"][updater.UPDATE_BOOTSTRAP_ENV].endswith(
+        updater.BOOTSTRAP_NAME)
     assert "-Model $env:" + updater.UPDATE_MODEL_ENV in seen["cmd"][-1]
     assert svc.live["update_started"] == 0.0
     assert svc._update_busy is False
 
 
-def test_a_custom_model_never_travels_to_the_bootstrap(monkeypatch):
+def test_a_custom_model_never_travels_to_the_bootstrap(monkeypatch, tmp_path):
     """install.py exits 1 on a model outside its catalog, so a local or
     custom model is left out: the installer keeps config.json's choice."""
     svc = service("notify")
     svc.cfg["model"] = "D:/models/ct2"
 
-    seen = _bootstrap_call(svc, monkeypatch)
+    seen = _bootstrap_call(svc, monkeypatch, tmp_path)
 
     assert updater.UPDATE_MODEL_ENV not in seen["env"]
     assert "-Model" not in seen["cmd"][-1]

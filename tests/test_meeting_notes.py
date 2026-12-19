@@ -44,3 +44,27 @@ def test_opencode_writer_falls_back_when_disabled(tmp_path: Path) -> None:
     assert loaded is not None
     notes = meeting_notes.summarize_with_opencode(loaded, {"meetings_llm_enabled": False})
     assert notes.writer == "local"
+
+
+def test_local_notes_sorts_segments_and_handles_bad_notes_json(tmp_path: Path) -> None:
+    rec = meetings.MeetingRecord(
+        meeting_id="unsorted",
+        folder=str(tmp_path),
+        segments=[
+            meetings.MeetingSegment(speaker="them", start_s=200.0, end_s=210.0, text="Second chapter"),
+            meetings.MeetingSegment(speaker="you", start_s=5.0, end_s=10.0, text="First chapter"),
+        ],
+    )
+    notes = meeting_notes.build_local_notes(rec, chapter_window_s=60.0)
+    assert len(notes.chapters) == 2
+    assert notes.chapters[0].start_s == 5.0
+    assert notes.chapters[1].start_s == 200.0
+
+    (tmp_path / "notes.json").write_text(
+        '{"title":"T","summary":"S","chapters":[{"title":"C","start_s":"bad","end_s":null}]}',
+        encoding="utf-8",
+    )
+    loaded = meeting_notes.load_notes(str(tmp_path))
+    assert loaded is not None
+    assert loaded.chapters[0].start_s == 0.0
+    assert loaded.chapters[0].end_s == 0.0

@@ -72,6 +72,14 @@ if sys.platform == "win32":
         _ctypes.c_void_p, _ctypes.c_wchar_p, _ctypes.c_int]
     _USER32.GetWindowThreadProcessId.argtypes = [
         _ctypes.c_void_p, _ctypes.POINTER(_ctypes.c_ulong)]
+    _USER32.GetForegroundWindow.argtypes = []
+    _USER32.GetForegroundWindow.restype = _ctypes.c_void_p
+    _USER32.ShowWindow.argtypes = [_ctypes.c_void_p, _ctypes.c_int]
+    _USER32.ShowWindow.restype = _ctypes.c_int
+    _USER32.SetForegroundWindow.argtypes = [_ctypes.c_void_p]
+    _USER32.SetForegroundWindow.restype = _ctypes.c_int
+    _USER32.IsIconic.argtypes = [_ctypes.c_void_p]
+    _USER32.IsIconic.restype = _ctypes.c_int
 
 
 def copy_image_dib(dib_bytes: bytes, log: logging.Logger | None = None) -> bool:
@@ -316,13 +324,12 @@ def window_title(hwnd: int | None) -> str:
 
 def get_foreground_hwnd() -> int | None:
     """HWND of the current foreground window (captured at recording start)."""
+    if _USER32 is None:
+        return None
     try:
-        import ctypes
-        user32 = ctypes.windll.user32
-        user32.GetForegroundWindow.restype = ctypes.c_void_p
-        hwnd: int | None = user32.GetForegroundWindow()
+        hwnd: int | None = _USER32.GetForegroundWindow()
         return hwnd
-    except Exception:  # noqa: BLE001 - no ctypes means no foreground window
+    except Exception:  # noqa: BLE001 - no user32 means no foreground window
         return None
 
 
@@ -393,18 +400,13 @@ def activate_window(hwnd: int | None) -> bool:
     the window suddenly shrinking. Returns False when the window refuses
     to come forward (an elevated app, for example).
     """
-    if not hwnd:
+    if not hwnd or _USER32 is None:
         return False
     try:
-        import ctypes
-        user32 = ctypes.windll.user32
-        user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
-        user32.IsIconic.argtypes = [ctypes.c_void_p]
-        user32.IsIconic.restype = ctypes.c_int
-        if user32.IsIconic(ctypes.c_void_p(hwnd)):
-            user32.ShowWindow(ctypes.c_void_p(hwnd), 9)  # SW_RESTORE
-        user32.SetForegroundWindow(ctypes.c_void_p(hwnd))
+        handle = _ctypes.c_void_p(hwnd)
+        if _USER32.IsIconic(handle):
+            _USER32.ShowWindow(handle, 9)  # SW_RESTORE
+        _USER32.SetForegroundWindow(handle)
         time.sleep(0.15)
         return get_foreground_hwnd() == hwnd
     except Exception:  # noqa: BLE001 - activation is best-effort, paste may still work
@@ -617,9 +619,10 @@ def insert_text(text: str, restore_clipboard: bool = True,
             kb.press(Key.insert)
             kb.release(Key.insert)
     else:  # "ctrl_v"
+        vk_v = KeyCode.from_vk(VK_V)
         with kb.pressed(Key.ctrl):
-            kb.press("v")
-            kb.release("v")
+            kb.press(vk_v)
+            kb.release(vk_v)
     time.sleep(AFTER_DELAY_S)
     if log:
         if log_title:

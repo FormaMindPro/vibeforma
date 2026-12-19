@@ -37,3 +37,13 @@ def test_model_description_follows_the_ui_language():
     assert "ГБ" in ru
     assert "GB" in en
     assert "small" in ru and "small" in en
+
+
+def test_target_prompt_and_cpu_hint_are_localized():
+    assert "Install folder" in install.installer_text(
+        "en", "target_prompt", target="C:\\VF")
+    assert "C:\\VF" in install.installer_text(
+        "ru", "target_prompt", target="C:\\VF")
+    ru_hint = install.installer_text("ru", "cpu_hint")
+    assert "CUDA" in ru_hint
+    assert "CPU" not in ru_hint

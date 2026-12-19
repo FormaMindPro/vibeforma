@@ -19,6 +19,7 @@ import contextlib
 import http.client
 import io
 import json
+import math
 import mimetypes
 import os
 import threading
@@ -408,7 +409,8 @@ def _send_multipart(
 
 def _opt_float(value: Any) -> float | None:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
+        num = float(value)
+        return num if math.isfinite(num) else None
     return None
 
 
@@ -422,11 +424,13 @@ def _parse_words(raw_words: Any) -> list[transcript.Word] | None:
         word_text = str(item.get("word") if "word" in item else item.get("text") or "")
         if not word_text.strip():
             continue
-        start = _opt_float(item.get("start")) or 0.0
-        end = _opt_float(item.get("end")) or start
+        start_raw = _opt_float(item.get("start"))
+        start = max(0.0, start_raw if start_raw is not None else 0.0)
+        end_raw = _opt_float(item.get("end"))
+        end = max(start, end_raw if end_raw is not None else start)
         prob = _opt_float(item.get("probability"))
         words.append(
-            transcript.Word(start=max(0.0, start), end=max(start, end),
+            transcript.Word(start=start, end=end,
                             text=word_text, probability=prob)
         )
     return words or None
@@ -501,6 +505,7 @@ def transcribe_wav_bytes(
     timeout_s: float = DEFAULT_DICTATION_TIMEOUT_S,
     duration_hint: float = 0.0,
     should_stop: Callable[[], bool] | None = None,
+    max_timeout_s: float = 120.0,
 ) -> tuple[str, list[transcript.Segment], float]:
     """Send in-memory WAV bytes to ``POST /v1/audio/transcriptions``."""
     fields = _build_fields(
@@ -517,7 +522,7 @@ def transcribe_wav_bytes(
         filename="dictation.wav",
         content_type="audio/wav",
         file_bytes=wav_bytes,
-        timeout_s=_clamp_timeout(timeout_s, DEFAULT_DICTATION_TIMEOUT_S, 3.0, 120.0),
+        timeout_s=_clamp_timeout(timeout_s, DEFAULT_DICTATION_TIMEOUT_S, 3.0, max_timeout_s),
         should_stop=should_stop,
     )
     if status != 200:
@@ -613,8 +618,7 @@ class ExternalASREngine:
             return ""
         return lang
 
-    def load(self) -> None:
-        """Verify the external ASR server is reachable (loads no local weights)."""
+    def _load_unlocked(self) -> None:
         status = probe_server(self._url, token=self._token)
         if not status.ok:
             raise ExternalASRError(
@@ -632,6 +636,11 @@ class ExternalASREngine:
             status.active_engine or "default",
             status.active_model or self._request_model,
         )
+
+    def load(self) -> None:
+        """Verify the external ASR server is reachable (loads no local weights)."""
+        with self._lock:
+            self._load_unlocked()
 
     def unload(self) -> None:
         with self._lock:
@@ -765,6 +774,7 @@ class ExternalASREngine:
                 timeout_s=timeout_s,
                 duration_hint=duration,
                 should_stop=should_stop,
+                max_timeout_s=600.0,
             )
         yield from segments
         if on_progress is not None:
@@ -816,9 +826,16 @@ class ExternalASREngine:
             on_progress(100.0)
 
     def reload_model(self, name: str) -> bool:
-        self._slot_model_name = str(name or "").strip()
-        self.load()
-        return True
+        with self._lock:
+            prev_name = self._slot_model_name
+            self._slot_model_name = str(name or "").strip()
+            try:
+                self._load_unlocked()
+            except ExternalASRError as exc:
+                self._slot_model_name = prev_name
+                self.log.warning("External ASR reload failed: %s", exc)
+                return False
+            return True
 
     def switch_model(self, name: str) -> None:
         self.reload_model(name)

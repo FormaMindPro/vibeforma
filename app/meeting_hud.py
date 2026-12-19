@@ -314,7 +314,10 @@ class MeetingHud:
         self._drag_y = 0
         self._selected_id = ""
         self._meeting_map: dict[str, str] = {}
-        self._rendered_sig: tuple[str, int, str] = ("", -1, "")
+        self._rendered_sig: tuple[str, int, int, str] = ("", -1, -1, "")
+        self._folder_cache: dict[str, str] = {}
+        self._stopping = False
+        self._busy = False
         self._tick_n = 0
         self._pos: tuple[int, int] | None = None
         self._widgets: dict[str, Any] = {}
@@ -371,13 +374,13 @@ class MeetingHud:
         win = self.win
         if win is None:
             return
-        w = self._px(PORTRAIT_W)
-        h = self._px(PORTRAIT_H)
+        sw = win.winfo_screenwidth()
+        sh = win.winfo_screenheight()
+        w = min(self._px(PORTRAIT_W), max(1, sw - self._px(28)))
+        h = min(self._px(PORTRAIT_H), max(1, sh - self._px(48)))
         if self._pos is not None:
             x, y = self._pos
         else:
-            sw = win.winfo_screenwidth()
-            sh = win.winfo_screenheight()
             x = max(20, sw - w - self._px(28))
             y = max(20, (sh - h) // 2)
         win.geometry(f"{w}x{h}+{x}+{y}")
@@ -536,7 +539,7 @@ class MeetingHud:
             ctrl_btns, self._tr("mhud.stop_btn"), self._on_stop,
             bg=STOP_BG, hover_bg=STOP_HOVER, fg=FG,
             height=px(34), radius=px(17), padx=px(16),
-            font=("Segoe UI", 9, "bold"), width=px(74),
+            font=("Segoe UI", 9, "bold"),
         )
         stop_btn.set_enabled(False)
         stop_btn.pack(side="left")
@@ -661,8 +664,18 @@ class MeetingHud:
                 return dict(getter())
         return {"active": False, "paused": False, "elapsed_s": 0.0}
 
+    def _post_ui(self, fn: Any) -> None:
+        win = self.win
+        if win is None:
+            return
+        with contextlib.suppress(tk.TclError, RuntimeError):
+            win.after(0, fn)
+
     def _on_primary(self) -> None:
+        if self._busy or self._stopping:
+            return
         st = self._meeting_status()
+        primary: _PillButton = self._widgets["primary_btn"]
         if not st.get("active"):
             if not self.svc.cfg.get("meetings_enabled", False):
                 self.svc.cfg["meetings_enabled"] = True
@@ -675,56 +688,143 @@ class MeetingHud:
             if not callable(starter):
                 self._set_info(self._tr("meetings.unavailable"), ERR_FG)
                 return
-            res = starter(title=title)
-            if not res or not res.get("ok"):
-                self._set_info(str((res or {}).get("error") or self._tr("meetings.start_failed")), ERR_FG)
-                return
-            self._selected_id = str(res.get("meeting_id") or "")
-            warn = str(res.get("them_error") or "")
-            self._set_info(
-                self._tr("meetings.mic_only_warn", error=warn) if warn else self._tr("meetings.started_ok"),
-                PAUSE_AMBER if warn else YOU_COLOR,
-            )
-            self._refresh_meeting_choices()
-            self._force_rerender()
+            self._busy = True
+            primary.set_enabled(False)
+
+            def _start_worker() -> None:
+                res: dict[str, Any] = {"ok": False}
+                err_msg = ""
+                try:
+                    out = starter(title=title)
+                    if isinstance(out, dict):
+                        res = out
+                except Exception as exc:  # noqa: BLE001
+                    err_msg = str(exc)
+
+                def _done() -> None:
+                    self._busy = False
+                    if self.win is None or not self.win.winfo_exists():
+                        return
+                    primary.set_enabled(True)
+                    if err_msg or not res.get("ok"):
+                        self._set_info(
+                            err_msg or str(res.get("error") or self._tr("meetings.start_failed")),
+                            ERR_FG,
+                        )
+                        return
+                    self._selected_id = str(res.get("meeting_id") or "")
+                    warn = str(res.get("them_error") or "")
+                    self._set_info(
+                        self._tr("meetings.mic_only_warn", error=warn) if warn else self._tr("meetings.started_ok"),
+                        PAUSE_AMBER if warn else YOU_COLOR,
+                    )
+                    self._refresh_meeting_choices()
+                    self._force_rerender()
+
+                self._post_ui(_done)
+
+            threading.Thread(target=_start_worker, daemon=True).start()
             return
 
         if st.get("paused"):
             resumer = getattr(self.svc, "resume_meeting", None)
-            res = resumer() if callable(resumer) else {"ok": False}
-            if not res or not res.get("ok"):
-                self._set_info(str((res or {}).get("error") or self._tr("meetings.start_failed")), ERR_FG)
-            else:
-                self._set_info(self._tr("mhud.resumed_ok"), YOU_COLOR)
+            if not callable(resumer):
+                self._set_info(self._tr("meetings.start_failed"), ERR_FG)
+                return
+            self._busy = True
+            primary.set_enabled(False)
+
+            def _resume_worker() -> None:
+                res: dict[str, Any] = {"ok": False}
+                err_msg = ""
+                try:
+                    out = resumer()
+                    if isinstance(out, dict):
+                        res = out
+                except Exception as exc:  # noqa: BLE001
+                    err_msg = str(exc)
+
+                def _done() -> None:
+                    self._busy = False
+                    if self.win is None or not self.win.winfo_exists():
+                        return
+                    primary.set_enabled(True)
+                    if err_msg or not res.get("ok"):
+                        self._set_info(
+                            err_msg or str(res.get("error") or self._tr("meetings.start_failed")),
+                            ERR_FG,
+                        )
+                    else:
+                        self._set_info(self._tr("mhud.resumed_ok"), YOU_COLOR)
+
+                self._post_ui(_done)
+
+            threading.Thread(target=_resume_worker, daemon=True).start()
         else:
             pauser = getattr(self.svc, "pause_meeting", None)
-            if callable(pauser):
-                pauser()
-            self._set_info(self._tr("mhud.paused_ok"), PAUSE_AMBER)
+            if not callable(pauser):
+                return
+            self._busy = True
+            primary.set_enabled(False)
+
+            def _pause_worker() -> None:
+                err_msg = ""
+                try:
+                    pauser()
+                except Exception as exc:  # noqa: BLE001
+                    err_msg = str(exc)
+
+                def _done() -> None:
+                    self._busy = False
+                    if self.win is None or not self.win.winfo_exists():
+                        return
+                    primary.set_enabled(True)
+                    if err_msg:
+                        self._set_info(err_msg, ERR_FG)
+                    else:
+                        self._set_info(self._tr("mhud.paused_ok"), PAUSE_AMBER)
+
+                self._post_ui(_done)
+
+            threading.Thread(target=_pause_worker, daemon=True).start()
 
     def _on_stop(self) -> None:
+        if self._stopping:
+            return
         stopper = getattr(self.svc, "stop_meeting", None)
         if not callable(stopper):
             return
+        self._stopping = True
         self._widgets["stop_btn"].set_enabled(False)
+        self._widgets["primary_btn"].set_enabled(False)
         self._set_info(self._tr("meetings.stopping"), DIM)
 
         def _worker() -> None:
-            res = stopper()
+            res: dict[str, Any] = {}
+            err_msg = ""
+            try:
+                out = stopper()
+                if isinstance(out, dict):
+                    res = out
+            except Exception as exc:  # noqa: BLE001
+                err_msg = str(exc)
 
             def _done() -> None:
+                self._stopping = False
                 if self.win is None or not self.win.winfo_exists():
                     return
-                mid = str((res or {}).get("meeting_id") or "")
-                if mid:
-                    self._selected_id = mid
-                self._set_info(self._tr("meetings.stopped_ok"), YOU_COLOR)
+                self._widgets["primary_btn"].set_enabled(True)
+                if err_msg:
+                    self._set_info(err_msg, ERR_FG)
+                else:
+                    mid = str(res.get("meeting_id") or "")
+                    if mid:
+                        self._selected_id = mid
+                    self._set_info(self._tr("meetings.stopped_ok"), YOU_COLOR)
                 self._refresh_meeting_choices()
                 self._force_rerender()
 
-            win = self.win
-            if win is not None and win.winfo_exists():
-                win.after(0, _done)
+            self._post_ui(_done)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -761,8 +861,26 @@ class MeetingHud:
             self._force_rerender()
 
     def _force_rerender(self) -> None:
-        self._rendered_sig = ("", -1, "")
+        self._rendered_sig = ("", -1, -1, "")
         self._render_feed()
+
+    def _transcript_stat(self, mid: str) -> tuple[int, int]:
+        if not mid:
+            return (-1, -1)
+        folder = self._folder_cache.get(mid)
+        if not folder or not os.path.isdir(folder):
+            resolved = self._store()._folder_for_id(mid)
+            if resolved:
+                self._folder_cache[mid] = resolved
+                folder = resolved
+            else:
+                return (-1, -1)
+        tr_path = os.path.join(folder, "transcript.jsonl")
+        try:
+            st = os.stat(tr_path)
+            return (int(st.st_mtime_ns), int(st.st_size))
+        except OSError:
+            return (0, 0)
 
     def _draw_meter(self, canvas: tk.Canvas, level: float, color: str) -> None:
         with contextlib.suppress(tk.TclError):
@@ -783,14 +901,15 @@ class MeetingHud:
             return
         query = str(self._widgets["v_search"].get() or "")
         mid = self._selected_id
-        rec = self._store().load_meeting(mid) if mid else None
-        segs = rec.segments if rec is not None else []
-        sig = (mid, len(segs), query.strip().casefold())
+        mtime_ns, size = self._transcript_stat(mid)
+        needle = query.strip().casefold()
+        sig = (mid, mtime_ns, size, needle)
         if sig == self._rendered_sig:
             return
+        rec = self._store().load_meeting(mid) if mid else None
+        segs = rec.segments if rec is not None else []
         self._rendered_sig = sig
         shown = filter_segments(segs, query)
-        needle = query.strip().casefold()
         with contextlib.suppress(tk.TclError):
             feed.configure(state="normal")
             feed.delete("1.0", "end")
@@ -852,19 +971,37 @@ class MeetingHud:
         rec = self._store().load_meeting(self._selected_id)
         if rec is None:
             return
+        import meetings_ui
+
+        writer = meetings_ui.writer_value_from_cfg(self.svc.cfg)
+        if writer == "off":
+            self._set_info(self._tr("meetings.notes_off"), DIM)
+            return
         self._set_info(self._tr("meetings.notes_working"), DIM)
 
         def _worker() -> None:
-            local = meeting_notes.build_local_notes(rec)
-            writer = str(self.svc.cfg.get("meetings_writer") or "local").strip().lower()
-            notes = (
-                meeting_notes.summarize_with_opencode(rec, self.svc.cfg, local_fallback=local)
-                if writer == "opencode"
-                else local
-            )
-            meeting_notes.save_notes(rec.folder, notes)
-            if self.win is not None and self.win.winfo_exists():
-                self.win.after(0, lambda: self._set_info(self._tr("meetings.notes_done", writer=notes.writer), YOU_COLOR))
+            err_msg = ""
+            notes = None
+            try:
+                local = meeting_notes.build_local_notes(rec)
+                notes = (
+                    meeting_notes.summarize_with_opencode(rec, self.svc.cfg, local_fallback=local)
+                    if writer == "opencode"
+                    else local
+                )
+                meeting_notes.save_notes(rec.folder, notes)
+            except OSError as exc:
+                err_msg = str(exc)
+
+            def _done() -> None:
+                if self.win is None or not self.win.winfo_exists():
+                    return
+                if err_msg or notes is None:
+                    self._set_info(err_msg or self._tr("meetings.unavailable"), ERR_FG)
+                else:
+                    self._set_info(self._tr("meetings.notes_done", writer=notes.writer), YOU_COLOR)
+
+            self._post_ui(_done)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -892,21 +1029,24 @@ class MeetingHud:
         stop_btn: _PillButton = self._widgets["stop_btn"]
         if active and not paused:
             dot_c.itemconfigure(dot_id, fill=REC_RED)
-            primary.set_text(self._tr("mhud.pause_btn"))
-            primary.set_colors(PAUSE_AMBER, PAUSE_HOVER, "#16181D")
-            stop_btn.set_enabled(True)
+            if not self._busy and not self._stopping:
+                primary.set_text(self._tr("mhud.pause_btn"))
+                primary.set_colors(PAUSE_AMBER, PAUSE_HOVER, "#16181D")
+            stop_btn.set_enabled(not self._stopping)
             mid = str(st.get("meeting_id") or "")
             if mid:
                 self._selected_id = mid
         elif active and paused:
             dot_c.itemconfigure(dot_id, fill=PAUSE_AMBER)
-            primary.set_text(self._tr("mhud.resume_btn"))
-            primary.set_colors(ACCENT, ACCENT_HOVER, "#FFFFFF")
-            stop_btn.set_enabled(True)
+            if not self._busy and not self._stopping:
+                primary.set_text(self._tr("mhud.resume_btn"))
+                primary.set_colors(ACCENT, ACCENT_HOVER, "#FFFFFF")
+            stop_btn.set_enabled(not self._stopping)
         else:
             dot_c.itemconfigure(dot_id, fill=ACCENT)
-            primary.set_text(self._tr("meetings.start_btn"))
-            primary.set_colors(ACCENT, ACCENT_HOVER, "#FFFFFF")
+            if not self._busy and not self._stopping:
+                primary.set_text(self._tr("meetings.start_btn"))
+                primary.set_colors(ACCENT, ACCENT_HOVER, "#FFFFFF")
             stop_btn.set_enabled(False)
 
         self._widgets["clock_lbl"].configure(text=meetings.format_clock(float(st.get("elapsed_s") or 0.0)))

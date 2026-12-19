@@ -186,10 +186,10 @@ class DualMeetingCapture:
         self._t0 = 0.0
         self._elapsed_offset_s = 0.0
         self._paused = False
+        self._state_lock = threading.Lock()
         self._stopping = threading.Event()
         self._mic_stream: Any | None = None
         self._loopback_thread: threading.Thread | None = None
-        self._loopback_rec: Any | None = None
         self._mic_resampler: Any | None = None
         self._chunker_you = StreamChunker("you", self._on_chunk)
         self._chunker_them = StreamChunker("them", self._on_chunk)
@@ -234,30 +234,38 @@ class DualMeetingCapture:
 
     def start(self) -> None:
         """Start both capture streams; raises only if microphone cannot open."""
-        self._stopping.clear()
-        self._paused = False
-        self._elapsed_offset_s = 0.0
-        self._t0 = self._clock()
-        self.you_error = ""
-        self.them_error = ""
-        self.you_level = 0.0
-        self.them_level = 0.0
-        self._start_mic()
-        self._loopback_thread = threading.Thread(
-            target=self._run_loopback, daemon=True, name="vibeforma-meeting-loopback"
-        )
-        self._loopback_thread.start()
+        with self._state_lock:
+            stop_ev = threading.Event()
+            self._stopping = stop_ev
+            self._paused = False
+            self._elapsed_offset_s = 0.0
+            self._t0 = self._clock()
+            self.you_error = ""
+            self.them_error = ""
+            self.you_level = 0.0
+            self.them_level = 0.0
+            self._start_mic(stop_ev)
+            thread = threading.Thread(
+                target=self._run_loopback,
+                args=(stop_ev,),
+                daemon=True,
+                name="vibeforma-meeting-loopback",
+            )
+            self._loopback_thread = thread
+            thread.start()
 
     def pause(self) -> None:
         """Release mic and loopback cleanly so dictation can run unobstructed."""
-        if self._paused:
-            return
-        now_s = self._elapsed()
-        self._elapsed_offset_s = now_s
-        self._paused = True
-        self._t0 = 0.0
-        self._stopping.set()
-        self._close_streams()
+        with self._state_lock:
+            if self._paused:
+                return
+            now_s = self._elapsed()
+            self._elapsed_offset_s = now_s
+            self._paused = True
+            self._t0 = 0.0
+            self._stopping.set()
+            mic_stream, loop_thread = self._detach_streams_locked()
+        self._close_detached_streams(mic_stream, loop_thread)
         self._chunker_you.flush(now_s)
         self._chunker_them.flush(now_s)
         self.you_level = 0.0
@@ -265,25 +273,32 @@ class DualMeetingCapture:
 
     def resume(self) -> None:
         """Re-open mic and loopback streams and continue the same meeting clock."""
-        if not self._paused:
-            return
-        self._stopping.clear()
-        self._paused = False
-        self._t0 = self._clock()
-        self.you_error = ""
-        self.them_error = ""
-        try:
-            self._start_mic()
-        except Exception:
-            self._paused = True
-            self._t0 = 0.0
-            raise
-        self._loopback_thread = threading.Thread(
-            target=self._run_loopback, daemon=True, name="vibeforma-meeting-loopback"
-        )
-        self._loopback_thread.start()
+        with self._state_lock:
+            if not self._paused:
+                return
+            stop_ev = threading.Event()
+            self._stopping = stop_ev
+            self._paused = False
+            self._t0 = self._clock()
+            self.you_error = ""
+            self.them_error = ""
+            try:
+                self._start_mic(stop_ev)
+            except Exception:
+                self._paused = True
+                self._t0 = 0.0
+                stop_ev.set()
+                raise
+            thread = threading.Thread(
+                target=self._run_loopback,
+                args=(stop_ev,),
+                daemon=True,
+                name="vibeforma-meeting-loopback",
+            )
+            self._loopback_thread = thread
+            thread.start()
 
-    def _start_mic(self) -> None:
+    def _start_mic(self, stop_ev: threading.Event) -> None:
         if self._mic_opener is not None:
             self._mic_stream = self._mic_opener(self._feed_you_16k)
             self.you_active = True
@@ -311,8 +326,9 @@ class DualMeetingCapture:
                     _time_info: Any,
                     _status: Any,
                     _r: Any = resampler,
+                    _stop_ev: threading.Event = stop_ev,
                 ) -> None:
-                    if self._stopping.is_set():
+                    if _stop_ev.is_set():
                         return
                     mono = to_mono_float32(indata)
                     chunk = _resample_chunk(_r, mono)
@@ -358,76 +374,83 @@ class DualMeetingCapture:
         mic, name = factory()
         last_exc: Exception | None = None
         for rate in LOOPBACK_RATES:
-            try:
-                rec = mic.recorder(samplerate=rate, channels=2)
-                rec.__enter__()
-                return rec, rate, str(name)
-            except Exception as exc:  # noqa: BLE001 - try next loopback rate
-                last_exc = exc
+            for channels in (2, 1):
+                try:
+                    rec = mic.recorder(samplerate=rate, channels=channels)
+                    rec.__enter__()
+                    return rec, rate, str(name)
+                except Exception as exc:  # noqa: BLE001 - try next loopback format
+                    last_exc = exc
         raise RuntimeError(f"loopback open failed ({name}): {last_exc}")
 
-    def _run_loopback(self) -> None:
-        while not self._stopping.is_set():
+    def _run_loopback(self, stop_ev: threading.Event) -> None:
+        while not stop_ev.is_set():
             rec: Any | None = None
             try:
                 opened = self._open_loopback()
                 if opened is None:
                     self.them_active = False
                     self.them_error = "loopback unavailable"
-                    time.sleep(LOOPBACK_RECONNECT_S)
+                    stop_ev.wait(LOOPBACK_RECONNECT_S)
                     continue
                 rec, rate, name = opened
-                self._loopback_rec = rec
                 self.them_device = name
                 self.them_active = True
                 self.them_error = ""
                 self._log_info("Meeting loopback started: %s rate=%d Hz", name, rate)
                 resampler = _make_resampler(rate)
                 block = max(512, int(round(rate * 0.064)))
-                while not self._stopping.is_set():
+                while not stop_ev.is_set():
                     data = rec.record(numframes=block)
+                    if data.size == 0:
+                        time.sleep(0.02)
+                        continue
                     mono = to_mono_float32(data)
                     chunk = _resample_chunk(resampler, mono)
                     self._update_level("them", chunk)
                     self._chunker_them.push(chunk, self._elapsed())
             except Exception as exc:  # noqa: BLE001 - keep meeting alive and retry
                 self.them_active = False
-                if not self._stopping.is_set():
+                if not stop_ev.is_set():
                     self.them_error = str(exc)
                     self._log_warn("Meeting loopback interrupted: %s", exc)
-                    time.sleep(LOOPBACK_RECONNECT_S)
+                    stop_ev.wait(LOOPBACK_RECONNECT_S)
             finally:
                 if rec is not None:
                     with contextlib.suppress(Exception):
                         rec.__exit__(None, None, None)
-                if self._loopback_rec is rec:
-                    self._loopback_rec = None
         self.them_active = False
 
-    def _close_streams(self) -> None:
-        if self._mic_stream is not None:
-            stream, self._mic_stream = self._mic_stream, None
-            with contextlib.suppress(Exception):
-                stream.stop()
-            with contextlib.suppress(Exception):
-                stream.close()
+    def _detach_streams_locked(self) -> tuple[Any | None, threading.Thread | None]:
+        mic_stream, self._mic_stream = self._mic_stream, None
         self.you_active = False
-        if self._loopback_rec is not None:
+        loop_thread, self._loopback_thread = self._loopback_thread, None
+        return mic_stream, loop_thread
+
+    def _close_detached_streams(
+        self,
+        mic_stream: Any | None,
+        loop_thread: threading.Thread | None,
+    ) -> None:
+        if mic_stream is not None:
             with contextlib.suppress(Exception):
-                self._loopback_rec.__exit__(None, None, None)
-        if self._loopback_thread is not None:
-            self._loopback_thread.join(timeout=2.0)
-            self._loopback_thread = None
+                mic_stream.stop()
+            with contextlib.suppress(Exception):
+                mic_stream.close()
+        if loop_thread is not None:
+            loop_thread.join(timeout=2.0)
         self.them_active = False
 
     def stop(self) -> None:
         """Stop both streams and flush any final spoken utterances."""
-        end_s = self._elapsed()
-        self._elapsed_offset_s = end_s
-        self._paused = False
-        self._t0 = 0.0
-        self._stopping.set()
-        self._close_streams()
+        with self._state_lock:
+            end_s = self._elapsed()
+            self._elapsed_offset_s = end_s
+            self._paused = False
+            self._t0 = 0.0
+            self._stopping.set()
+            mic_stream, loop_thread = self._detach_streams_locked()
+        self._close_detached_streams(mic_stream, loop_thread)
         self._chunker_you.flush(end_s)
         self._chunker_them.flush(end_s)
         self.you_level = 0.0

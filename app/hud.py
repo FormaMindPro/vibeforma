@@ -468,6 +468,7 @@ class Hud:
         self._prog_t0 = 0.0
         self._prog_value = 0.0
         self._prog_closing = False
+        self._shown_text = None
 
         self.root = tk.Tk()
         px = self._px = lambda n: int(round(n * winfx.dpi_factor(self.root)))
@@ -486,7 +487,11 @@ class Hud:
         self.root.attributes("-topmost", True)
         self.root.overrideredirect(True)   # borderless
         self.root.configure(bg=BG)
-        self.root.attributes("-alpha", float(self.cfg.get("hud_alpha", 0.94)))
+        try:
+            _alpha = float(self.cfg.get("hud_alpha", 0.94) or 0.94)
+        except (TypeError, ValueError):
+            _alpha = 0.94
+        self.root.attributes("-alpha", max(0.3, min(1.0, _alpha)))
         winfx.round_region(self.root, px(12))
         winfx.keep_round_region(self.root, px(12))
         winfx.hide_from_taskbar(self.root)
@@ -748,6 +753,16 @@ class Hud:
                                f"+{e.y_root - self._drag[1]}")
 
     def _show_panel(self):
+        mh = self._meeting_hud
+        if mh is not None and mh.is_visible():
+            with contextlib.suppress(Exception):
+                m_getter = getattr(self.svc, "meeting_status", None)
+                m_st = m_getter() if callable(m_getter) else {}
+                if m_st.get("active") and not m_st.get("paused"):
+                    pauser = getattr(self.svc, "pause_meeting", None)
+                    if callable(pauser):
+                        threading.Thread(target=pauser, daemon=True).start()
+                mh.hide()
         with contextlib.suppress(Exception):
             self.root.deiconify()
             self.root.lift()
@@ -918,6 +933,11 @@ class Hud:
 
     def _open_meeting_hud(self):
         """Switch from landscape Dictation HUD to portrait Meetings HUD."""
+        cur_state = self.state.get("state", "idle")
+        if cur_state in ("recording", "processing", "loading"):
+            self.log.info("Refusing to open Meetings HUD during active dictation (%s)", cur_state)
+            return
+        self._destroy_progress()
         if self._meeting_hud is None:
             import meeting_hud
 
@@ -1027,6 +1047,7 @@ class Hud:
         else:
             self._mark_uncertain(self._draft_text, self._draft_uncertain)
         self.text.configure(state="disabled")
+        self._shown_text = shown
         self._autogrow(shown, draft=True)
 
     def _sync_draft_privacy(self, privacy):
@@ -1059,7 +1080,8 @@ class Hud:
         self._set_edit_label(False)
         self._hide_actions()
         self._sync_offer_buttons({})
-        self._autogrow("…")
+        self._shown_text = "\u2026"
+        self._autogrow("\u2026")
 
     def _show_actions(self):
         if self._actions_visible:
@@ -1609,11 +1631,13 @@ class Hud:
                     plate = st.get("subtitles") or []
                     shown = ("\n".join(str(phrase) for phrase in plate)
                              if plate else (st.get("partial") or "…"))
-                self.text.configure(state="normal")
-                self.text.delete("1.0", "end")
-                self.text.insert("1.0", shown)
-                self.text.configure(state="disabled")
-                self._autogrow(shown)
+                if shown != self._shown_text:
+                    self._shown_text = shown
+                    self.text.configure(state="normal")
+                    self.text.delete("1.0", "end")
+                    self.text.insert("1.0", shown)
+                    self.text.configure(state="disabled")
+                    self._autogrow(shown)
 
             last = st.get("last") or ""
             age = time.time() - float(st.get("last_ts") or 0)
@@ -1726,9 +1750,9 @@ class Hud:
             h = panel_height(self._base_h + extra, self._want,
                              base=BASE_TEXT_LINES, line_h=self._line_h,
                              minimum=minimum)
-            screen_h = self.root.winfo_screenheight()
+            _left, _top, _right, bottom = winfx.monitor_work_area(self.root)
             available = max(self._base_h + extra,
-                            screen_h - self.root.winfo_y() - self._px(28))
+                            bottom - self.root.winfo_y() - self._px(28))
             h = min(h, available)
             if h != self._root_h:
                 # Apply the previous geometry first: two size changes in one

@@ -8,7 +8,7 @@ from typing import Any
 import dictionary
 import snippets
 
-VERSION = "0.6.8"
+VERSION = "0.6.9"
 
 SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
 # The service folder holds run.cmd and main.py both in a source checkout
@@ -253,6 +253,10 @@ MAX_APP_PROFILES = 50
 MAX_PROFILE_NAME = 80
 MAX_PROFILE_PROCESS = 120
 MAX_PROFILE_WINDOW = 200
+MAX_PROFILE_OPENCODE_MODEL = 200
+MAX_PROFILE_OPENCODE_PROMPT = 4000
+MAX_PROFILE_OPENCODE_STYLE = 500
+_OPENCODE_MODES = ("cleanup", "agent_prompt")
 
 
 def _profile_text(value: object) -> str:
@@ -274,13 +278,29 @@ def _clean_app_profile(entry: object) -> dict[str, Any] | None:
     if not process and not window:
         return None
     name = _profile_text(entry.get("name")) or process or window
-    return {
+    result: dict[str, Any] = {
         "name": name[:MAX_PROFILE_NAME],
         "process": process[:MAX_PROFILE_PROCESS],
         "window": window[:MAX_PROFILE_WINDOW],
         "dictionary": dictionary.normalize(entry.get("dictionary")),
         "snippets": snippets.normalize(entry.get("snippets")),
     }
+    oc_enabled = entry.get("opencode_enabled")
+    if isinstance(oc_enabled, bool):
+        result["opencode_enabled"] = oc_enabled
+    oc_model = _profile_text(entry.get("opencode_model"))
+    if oc_model:
+        result["opencode_model"] = oc_model[:MAX_PROFILE_OPENCODE_MODEL]
+    oc_mode = _profile_text(entry.get("opencode_mode")).lower()
+    if oc_mode in _OPENCODE_MODES:
+        result["opencode_mode"] = oc_mode
+    oc_prompt = _profile_text(entry.get("opencode_prompt"))
+    if oc_prompt:
+        result["opencode_prompt"] = oc_prompt[:MAX_PROFILE_OPENCODE_PROMPT]
+    oc_style = _profile_text(entry.get("opencode_style_file"))
+    if oc_style:
+        result["opencode_style_file"] = oc_style[:MAX_PROFILE_OPENCODE_STYLE]
+    return result
 
 
 def normalize_app_profiles(

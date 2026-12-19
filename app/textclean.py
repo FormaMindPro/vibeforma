@@ -229,15 +229,21 @@ def _load_normalizer(lang):
 
 
 def _normalizer(lang):
-    """The language's ITN normalizer, loaded once per process, or None."""
+    """The language's ITN normalizer, loaded and warmed once per process, or None."""
     if lang in _NORMALIZERS:
         return _NORMALIZERS[lang]
     with _NORMALIZER_LOCK:
         if lang not in _NORMALIZERS:
             try:
-                _NORMALIZERS[lang] = _load_normalizer(lang)
+                normalizer = _load_normalizer(lang)
             except Exception:  # noqa: BLE001 - a missing library keeps the words
                 _NORMALIZERS[lang] = None
+                return None
+            if normalizer is not None:
+                with contextlib.suppress(Exception):
+                    # wetext constructs its FST on the first normalize() call.
+                    normalizer.normalize("1")
+            _NORMALIZERS[lang] = normalizer
         return _NORMALIZERS[lang]
 
 
@@ -259,21 +265,7 @@ def prewarm(lang=None):
     else:
         langs = tuple(_VOCAB)
     for item in langs:
-        if item in _NORMALIZERS:
-            continue
-        with _NORMALIZER_LOCK:
-            if item in _NORMALIZERS:
-                continue
-            try:
-                normalizer = _load_normalizer(item)
-            except Exception:  # noqa: BLE001 - a missing library keeps the words
-                _NORMALIZERS[item] = None
-                continue
-            if normalizer is not None:
-                with contextlib.suppress(Exception):
-                    # wetext constructs its FST on the first normalize() call.
-                    normalizer.normalize("1")
-            _NORMALIZERS[item] = normalizer
+        _normalizer(item)
 
 
 def prewarm_async(cfg, log=None):

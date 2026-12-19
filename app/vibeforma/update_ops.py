@@ -215,11 +215,11 @@ class UpdateActions(ServiceHost):
         self.apply_pending_update(manual=False)
 
     def _prepare_update(self, rel: dict[str, Any]) -> tuple[str, str]:
-        """Download the zip and SHA256SUMS; return verified local paths.
+        """Download the zip, install.ps1 and SHA256SUMS; verify both assets.
 
-        The zip keeps its asset name, so the sums line matches it. A missing
-        sums file, a missing line or a mismatch raises ValueError before the
-        bootstrap is ever started.
+        The zip keeps its asset name, so the sums line matches it. Both the
+        zip and the release install.ps1 must appear in SHA256SUMS and match
+        their digests before the bootstrap is ever started.
         """
         import updater
 
@@ -227,17 +227,22 @@ class UpdateActions(ServiceHost):
         try:
             zip_url = str(rel.get("zip") or "")
             sums_url = str(rel.get("sums") or "")
+            bootstrap_url = str(rel.get("bootstrap") or "")
             if not zip_url:
                 raise ValueError("the release has no zip asset")
             if not sums_url:
                 raise ValueError("the release has no SHA256SUMS asset")
+            if not bootstrap_url:
+                raise ValueError(f"the release has no {updater.BOOTSTRAP_NAME} asset")
             zip_name = os.path.basename(urllib.parse.urlsplit(zip_url).path)
             if not zip_name:
                 raise ValueError("the release zip URL has no file name")
             zip_path = os.path.join(work, zip_name)
             sums_path = os.path.join(work, updater.SUMS_NAME)
+            bootstrap_path = os.path.join(work, updater.BOOTSTRAP_NAME)
             updater.download_file(zip_url, zip_path)
             updater.download_file(sums_url, sums_path)
+            updater.download_file(bootstrap_url, bootstrap_path)
             with open(sums_path, encoding="utf-8", errors="replace") as handle:
                 sums_text = handle.read()
             expected = updater.expected_sha256(sums_text, zip_name)
@@ -245,6 +250,14 @@ class UpdateActions(ServiceHost):
                 raise ValueError(f"SHA256SUMS has no line for {zip_name}")
             if not updater.verify_sha256(zip_path, expected):
                 raise ValueError(f"SHA256 mismatch for {zip_name}")
+            expected_bootstrap = updater.expected_sha256(
+                sums_text, updater.BOOTSTRAP_NAME)
+            if not expected_bootstrap:
+                raise ValueError(
+                    f"SHA256SUMS has no line for {updater.BOOTSTRAP_NAME}")
+            if not updater.verify_sha256(bootstrap_path, expected_bootstrap):
+                raise ValueError(
+                    f"SHA256 mismatch for {updater.BOOTSTRAP_NAME}")
         except Exception:
             _remove_tree(work)
             raise
@@ -282,10 +295,16 @@ class UpdateActions(ServiceHost):
             try:
                 zip_path, sums_path = self._prepare_update(rel)
                 work_dir = os.path.dirname(zip_path)
+                bootstrap_path = os.path.join(work_dir, updater.BOOTSTRAP_NAME)
+                if not os.path.isfile(bootstrap_path):
+                    raise ValueError(
+                        f"verified {updater.BOOTSTRAP_NAME} is missing")
                 env = os.environ.copy()
                 env[updater.UPDATE_TARGET_ENV] = SERVICE_DIR
                 env[updater.UPDATE_ZIP_ENV] = zip_path
                 env[updater.UPDATE_SUMS_ENV] = sums_path
+                env[updater.UPDATE_BOOTSTRAP_ENV] = bootstrap_path
+                env[updater.UPDATE_PARENT_PID_ENV] = str(os.getpid())
                 model = str(self.cfg.get("model") or "")
                 # install.py refuses a model outside its catalog with exit 1,
                 # so a custom or local model never travels: the installer

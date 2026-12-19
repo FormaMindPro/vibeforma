@@ -523,3 +523,11 @@ def test_a_vad_failure_leaves_the_take_alone(monkeypatch):
 
     assert text == CREDIT.strip()
     assert [s.text for s in engine.last_segments] == [CREDIT]
+
+
+def test_trailing_stop_phrase_text_folds_yo_preserving_index():
+    phrase_lower = "\u0441\u0443\u0431\u0442\u0438\u0442\u0440\u044b \u043f\u0435\u0440\u0435\u0432\u0451\u043b"
+    phrase_upper = "\u0421\u0443\u0431\u0442\u0438\u0442\u0440\u044b \u043f\u0435\u0440\u0435\u0432\u0401\u043b"
+    expected = "\u0441\u0443\u0431\u0442\u0438\u0442\u0440\u044b \u043f\u0435\u0440\u0435\u0432\u0435\u043b"
+    assert hallucination.trailing_stop_phrase_text("ok, " + phrase_lower) == (4, expected)
+    assert hallucination.trailing_stop_phrase_text("ok, " + phrase_upper) == (4, expected)

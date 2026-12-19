@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import queue
 import re
@@ -44,7 +45,29 @@ SPEAKER_LABELS: dict[str, str] = {
     "them": "\u041e\u043d\u0438",
 }
 _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9_-]+")
+_BLANK_LINES_RE = re.compile(r"\n{2,}")
 MAX_QUEUE_CHUNKS = 256
+
+
+def _to_float(val: Any, default: float = 0.0) -> float:
+    """Convert ``val`` to a finite float, returning ``default`` on invalid values."""
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return default
+    return num if math.isfinite(num) else default
+
+
+def _sorted_segments(segments: list[MeetingSegment]) -> list[MeetingSegment]:
+    return sorted(segments, key=lambda s: (s.start_s, s.end_s))
+
+
+def _clean_cue_text(text: str) -> str:
+    return _BLANK_LINES_RE.sub("\n", text.replace("\r\n", "\n").replace("\r", "\n")).strip()
+
+
+def _escape_vtt_text(text: str) -> str:
+    return _clean_cue_text(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 @dataclass(frozen=True)
@@ -118,7 +141,7 @@ def export_markdown(meeting: MeetingRecord, *, labels: dict[str, str] | None = N
     if meeting.summary.strip():
         lines.extend(["", "## Summary", "", meeting.summary.strip()])
     lines.extend(["", "## Transcript", ""])
-    for seg in meeting.segments:
+    for seg in _sorted_segments(meeting.segments):
         who = names.get(seg.speaker, seg.speaker)
         lines.append(f"**[{format_clock(seg.start_s)}] {who}:** {seg.text.strip()}")
     lines.append("")
@@ -129,11 +152,11 @@ def export_srt(meeting: MeetingRecord, *, labels: dict[str, str] | None = None) 
     """Render meeting transcript segments in standard SubRip (``.srt``) format."""
     names = labels or SPEAKER_LABELS
     blocks: list[str] = []
-    for idx, seg in enumerate(meeting.segments, start=1):
+    for idx, seg in enumerate(_sorted_segments(meeting.segments), start=1):
         who = names.get(seg.speaker, seg.speaker)
         start = format_timestamp(seg.start_s, sep=",", always_hours=True)
         end = format_timestamp(max(seg.end_s, seg.start_s + 0.5), sep=",", always_hours=True)
-        blocks.append(f"{idx}\n{start} --> {end}\n{who}: {seg.text.strip()}")
+        blocks.append(f"{idx}\n{start} --> {end}\n{who}: {_clean_cue_text(seg.text)}")
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
@@ -141,22 +164,25 @@ def export_vtt(meeting: MeetingRecord, *, labels: dict[str, str] | None = None) 
     """Render meeting transcript segments in standard WebVTT (``.vtt``) format."""
     names = labels or SPEAKER_LABELS
     lines = ["WEBVTT", ""]
-    for seg in meeting.segments:
-        who = names.get(seg.speaker, seg.speaker)
+    for seg in _sorted_segments(meeting.segments):
+        who = _escape_vtt_text(names.get(seg.speaker, seg.speaker))
         start = format_timestamp(seg.start_s, sep=".", always_hours=True)
         end = format_timestamp(max(seg.end_s, seg.start_s + 0.5), sep=".", always_hours=True)
         lines.append(f"{start} --> {end}")
-        lines.append(f"<v {who}>{seg.text.strip()}</v>")
+        lines.append(f"<v {who}>{_escape_vtt_text(seg.text)}</v>")
         lines.append("")
     return "\n".join(lines)
 
 
-def _atomic_write_json(path: str, data: dict[str, Any]) -> None:
-    tmp = f"{path}.{os.getpid()}.tmp"
+def _atomic_write_text(path: str, content: str) -> None:
+    tmp = f"{path}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-        fh.write("\n")
+        fh.write(content)
     os.replace(tmp, path)
+
+
+def _atomic_write_json(path: str, data: dict[str, Any]) -> None:
+    _atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 class MeetingStore:
@@ -265,35 +291,41 @@ class MeetingStore:
         try:
             with open(meta_path, encoding="utf-8") as fh:
                 meta = json.load(fh)
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        if not isinstance(meta, dict):
             return None
         segments: list[MeetingSegment] = []
         tr_path = os.path.join(folder, "transcript.jsonl")
         if os.path.isfile(tr_path):
-            with open(tr_path, encoding="utf-8") as fh:
-                for line in fh:
-                    raw = line.strip()
-                    if not raw:
-                        continue
-                    try:
-                        item = json.loads(raw)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(item, dict) and str(item.get("text") or "").strip():
-                        segments.append(
-                            MeetingSegment(
-                                speaker=str(item.get("speaker") or "them"),
-                                start_s=float(item.get("start_s") or 0.0),
-                                end_s=float(item.get("end_s") or 0.0),
-                                text=str(item["text"]).strip(),
+            try:
+                with open(tr_path, encoding="utf-8") as fh:
+                    for line in fh:
+                        raw = line.strip()
+                        if not raw:
+                            continue
+                        try:
+                            item = json.loads(raw)
+                        except json.JSONDecodeError:
+                            continue
+                        if isinstance(item, dict) and str(item.get("text") or "").strip():
+                            segments.append(
+                                MeetingSegment(
+                                    speaker=str(item.get("speaker") or "them"),
+                                    start_s=max(0.0, _to_float(item.get("start_s"))),
+                                    end_s=max(0.0, _to_float(item.get("end_s"))),
+                                    text=str(item["text"]).strip(),
+                                )
                             )
-                        )
+            except (OSError, UnicodeDecodeError):
+                pass
+        segments = _sorted_segments(segments)
         return MeetingRecord(
             meeting_id=str(meta.get("meeting_id") or meeting_id),
             folder=folder,
             title=str(meta.get("title") or ""),
-            started_at=float(meta.get("started_at") or 0.0),
-            ended_at=float(meta.get("ended_at") or 0.0),
+            started_at=_to_float(meta.get("started_at")),
+            ended_at=_to_float(meta.get("ended_at")),
             retention=normalize_retention(meta.get("retention")),
             audio_saved=bool(meta.get("audio_saved", False)),
             summary=str(meta.get("summary") or ""),
@@ -319,8 +351,7 @@ class MeetingStore:
                 record.summary = summary.strip()
             self._save_meta(record)
             md_path = os.path.join(record.folder, "transcript.md")
-            with open(md_path, "w", encoding="utf-8") as fh:
-                fh.write(export_markdown(record))
+            _atomic_write_text(md_path, export_markdown(record))
             return record
 
     def list_meetings(self) -> list[MeetingRecord]:
@@ -339,15 +370,17 @@ class MeetingStore:
             try:
                 with open(meta_path, encoding="utf-8") as fh:
                     meta = json.load(fh)
-            except (OSError, json.JSONDecodeError):
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if not isinstance(meta, dict):
                 continue
             items.append(
                 MeetingRecord(
                     meeting_id=str(meta.get("meeting_id") or name),
                     folder=full,
                     title=str(meta.get("title") or ""),
-                    started_at=float(meta.get("started_at") or 0.0),
-                    ended_at=float(meta.get("ended_at") or 0.0),
+                    started_at=_to_float(meta.get("started_at")),
+                    ended_at=_to_float(meta.get("ended_at")),
                     retention=normalize_retention(meta.get("retention")),
                     audio_saved=bool(meta.get("audio_saved", False)),
                     summary=str(meta.get("summary") or ""),
@@ -418,6 +451,7 @@ class MeetingSession:
         )
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
+        self._wav_lock = threading.Lock()
         self.state = "idle"
         self.segments_written = 0
         self.dropped_chunks = 0
@@ -450,9 +484,10 @@ class MeetingSession:
     ) -> bool:
         role = "you" if speaker == "you" else "them"
         if self.save_audio:
-            writer = self._wav_you if role == "you" else self._wav_them
-            if writer is not None:
-                writer.push(audio_chunk)
+            with self._wav_lock:
+                writer = self._wav_you if role == "you" else self._wav_them
+                if writer is not None:
+                    writer.push(audio_chunk)
         try:
             self._queue.put_nowait((role, float(start_s), float(end_s), audio_chunk))
             return True
@@ -462,14 +497,18 @@ class MeetingSession:
 
     def stop(self, *, timeout_s: float = 10.0) -> MeetingRecord | None:
         self._stopping.set()
+        bound = max(0.5, float(timeout_s))
         with contextlib.suppress(queue.Full):
-            self._queue.put_nowait(None)
+            self._queue.put(None, timeout=min(0.2, bound))
         if self._thread is not None:
-            self._thread.join(timeout=max(0.5, float(timeout_s)))
-        if self._wav_you is not None:
-            self._wav_you.close()
-        if self._wav_them is not None:
-            self._wav_them.close()
+            self._thread.join(timeout=bound)
+        with self._wav_lock:
+            wav_you, self._wav_you = self._wav_you, None
+            wav_them, self._wav_them = self._wav_them, None
+        if wav_you is not None:
+            wav_you.close()
+        if wav_them is not None:
+            wav_them.close()
         self.state = "stopped"
         return self.store.finish_meeting(self.record.meeting_id)
 

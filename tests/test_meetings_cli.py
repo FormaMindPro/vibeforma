@@ -285,3 +285,25 @@ def test_cli_exit_codes_and_text_output(
     search_out = capsys.readouterr().out
     assert "(notes)" in search_out
     assert m1 in search_out
+
+
+def test_search_three_letter_root_matches_inflected_forms(tmp_path: Path) -> None:
+    store = meetings.MeetingStore(str(tmp_path / "meetings"))
+    rec = store.create_meeting(title="Short root", started_at=_epoch("2025-05-10"))
+    store.append_segment(rec.meeting_id, "you", 0.0, 2.0, "We ran the job queue")
+    store.finish_meeting(rec.meeting_id, ended_at=_epoch("2025-05-10") + 10.0)
+    hits = meeting_search.search_meetings(store, "jobs")
+    assert len(hits) == 1
+    assert hits[0].meeting_id == rec.meeting_id
+
+
+def test_cli_duration_sorts_segments_and_clamps() -> None:
+    rec = meetings.MeetingRecord(
+        meeting_id="d1",
+        folder=".",
+        segments=[
+            meetings.MeetingSegment(speaker="them", start_s=20.0, end_s=25.0, text="Later"),
+            meetings.MeetingSegment(speaker="you", start_s=5.0, end_s=10.0, text="Earlier"),
+        ],
+    )
+    assert meetings_cli._duration_s(rec) == 20.0

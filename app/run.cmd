@@ -7,6 +7,11 @@ rem --selftest, --doctor, --help).
 setlocal
 set "DIR=%~dp0"
 set "PY=%DIR%.venv\Scripts\"
+if exist "%PY%python.exe" goto have_py
+if exist "%PY%pythonw.exe" goto have_py
+if exist "%DIR%..\.venv\Scripts\python.exe" set "PY=%DIR%..\.venv\Scripts\"
+if exist "%DIR%..\.venv\Scripts\pythonw.exe" set "PY=%DIR%..\.venv\Scripts\"
+:have_py
 set "PYTHONIOENCODING=utf-8"
 
 if "%~1"=="" (

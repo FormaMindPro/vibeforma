@@ -105,10 +105,11 @@ def _format_started(started_at: float) -> str:
 
 def _duration_s(record: meetings.MeetingRecord) -> float:
     if record.ended_at > record.started_at > 0:
-        return round(float(record.ended_at - record.started_at), 3)
+        return round(max(0.0, float(record.ended_at - record.started_at)), 3)
     if record.segments:
-        last = record.segments[-1]
-        return round(float(max(last.end_s, last.start_s) - record.segments[0].start_s), 3)
+        ordered = sorted(record.segments, key=lambda s: (s.start_s, s.end_s))
+        last = ordered[-1]
+        return round(max(0.0, float(max(last.end_s, last.start_s) - ordered[0].start_s)), 3)
     return 0.0
 
 

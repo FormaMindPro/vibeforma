@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import uuid
 import wave
 from email import policy
 from email.parser import BytesParser
@@ -255,13 +256,15 @@ def _read_location(path: Path) -> dict[str, Any] | None:
 
 def _write_location(path: Path, payload: dict[str, Any], log: Any) -> bool:
     """Write one location file atomically; False on an OSError."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False),
                        encoding="utf-8")
         tmp.replace(path)
     except OSError as e:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
         if log:
             log.debug("location.json not written: %s", e)
         return False
@@ -603,10 +606,6 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                          if requested_words is not None
                          else bool(cfg.get("file_word_timestamps", False)))
         engine = str(getattr(job, "engine", "") or "").strip().lower()
-        if engine == api_engines.GIGAAM:
-            # GigaAM never fakes word timestamps: the job reports
-            # what actually ran, and the warning names why.
-            applied_words = False
         active_engine, active_model = api_engines.active_pair(cfg)
         return {
             "id": job.id,
@@ -1040,10 +1039,16 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                 if refused == 409:
                     self._reject(409)
                     return
+                data = self.rfile.read(length)
                 fd, tmp = tempfile.mkstemp(prefix="_http_in_", suffix=".wav",
                                            dir=LOG_DIR)
-                data = self.rfile.read(length)
-                with os.fdopen(fd, "wb") as f:
+                try:
+                    f = os.fdopen(fd, "wb")
+                except BaseException:
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
+                    raise
+                with f:
                     f.write(data)
                 import audio as audio_mod
                 try:
@@ -1191,20 +1196,15 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                             api_engines.GIGAAM, "word_timestamps",
                             "GigaAM has no word timestamps").payload())
                         return
-                if not service_idle():
-                    self._json(409, {"ok": False,
-                                     "error": "dictation in progress"})
-                    return
-                try:
-                    # A pinned engine never loads on this thread: an engine
-                    # that is not in memory yet answers 503 engine_loading and
-                    # the retry serves it, so dictation is never held.
-                    engine = (registry.get_pinned(wanted) if engine_id
-                              else registry.get())
-                except api_engines.EngineRefusal as e:
-                    self._json(e.status, e.payload())
-                    return
-                if not service_idle():
+                claimed = False
+                refused = 0
+                with call_slot:
+                    if not service_idle():
+                        refused = 409
+                    else:
+                        set_state(STATE_PROCESSING)
+                        claimed = True
+                if refused == 409:
                     self._json(409, {"ok": False,
                                      "error": "dictation in progress"})
                     return
@@ -1212,9 +1212,24 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                 suffix = os.path.splitext(filename)[1] or ".bin"
                 tmp = ""
                 try:
+                    try:
+                        # A pinned engine never loads on this thread: an engine
+                        # that is not in memory yet answers 503 engine_loading
+                        # and the retry serves it, so dictation is never held.
+                        engine = (registry.get_pinned(wanted) if engine_id
+                                  else registry.get())
+                    except api_engines.EngineRefusal as e:
+                        self._json(e.status, e.payload())
+                        return
                     fd, tmp = tempfile.mkstemp(prefix="_file_in_",
                                                suffix=suffix, dir=LOG_DIR)
-                    with os.fdopen(fd, "wb") as f:
+                    try:
+                        f = os.fdopen(fd, "wb")
+                    except BaseException:
+                        with contextlib.suppress(OSError):
+                            os.close(fd)
+                        raise
+                    with f:
                         f.write(data)
                     try:
                         audio, duration = asr_mod.decode_audio_file(
@@ -1230,7 +1245,8 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                         })
                         return
                     if wanted == api_engines.GIGAAM:
-                        text = registry.transcribe(audio, gigaam_lang)
+                        text = str(engine.transcribe(audio, verbose=False,
+                                                     language=gigaam_lang))
                         if fmt == "text":
                             self._text(200, text,
                                        "text/plain; charset=utf-8")
@@ -1275,6 +1291,8 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                     if tmp:
                         with contextlib.suppress(OSError):
                             os.remove(tmp)
+                    if claimed:
+                        set_state(STATE_IDLE)
             finally:
                 with contextlib.suppress(OSError):
                     os.remove(body_path)
@@ -1502,8 +1520,8 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
         except OSError as fallback_error:
             log.warning("HTTP API not started: %s", fallback_error)
             return None
-    threading.Thread(target=server.serve_forever, daemon=True).start()
     port = int(server.server_address[1])
     bound["port"] = port
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     log.info("HTTP API: http://127.0.0.1:%d/ (token required)", port)
     return server

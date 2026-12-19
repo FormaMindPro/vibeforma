@@ -29,8 +29,8 @@ from pathlib import Path
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 
 SCAN_DIRS = ("app", "tools", "tests")
-ROOT_SUFFIXES = {".py", ".ps1", ".in"}
-SCAN_SUFFIXES = {".py", ".ps1", ".in"}
+ROOT_SUFFIXES = {".py", ".ps1", ".in", ".toml", ".cmd", ".yml"}
+SCAN_SUFFIXES = {".py", ".ps1", ".in", ".toml", ".cmd", ".yml"}
 SKIP_DIRS = {".git", ".venv", "__pycache__", "build", "dist", "models", "logs"}
 SKIP_PREFIXES = ("app/gigaam/", "app/locales/")
 
@@ -244,11 +244,22 @@ def scan_repo(root: Path = DEFAULT_ROOT) -> list[Finding]:
     """Scan all target files under ``root`` and return findings."""
     findings: list[Finding] = []
     for path in iter_target_files(root):
+        rel = path.relative_to(root).as_posix()
         try:
             source = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except UnicodeDecodeError as exc:
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=1,
+                    rule="decode-error",
+                    message=f"file is not valid UTF-8: {exc}",
+                    text="",
+                )
+            )
             continue
-        rel = path.relative_to(root).as_posix()
+        except OSError:
+            continue
         findings.extend(scan_text(rel, source, path.suffix.lower()))
     return findings
 

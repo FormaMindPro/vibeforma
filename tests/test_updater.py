@@ -50,13 +50,27 @@ def _fake_urlopen(payload):
     return urlopen
 
 
+def _fake_opener(payload):
+    urlopen = _fake_urlopen(payload)
+
+    class _Opener:
+        def open(self, request, timeout=0):
+            return urlopen(request, timeout=timeout)
+
+    def build_opener(*_handlers):
+        return _Opener()
+
+    return build_opener
+
+
 def test_latest_release_picks_the_zip_asset(monkeypatch):
-    monkeypatch.setattr(updater.urllib.request, "urlopen", _fake_urlopen({
+    monkeypatch.setattr(updater.urllib.request, "build_opener", _fake_opener({
         "tag_name": "v0.2.0",
         "html_url": "https://example.invalid/release",
         "body": "## Added\n- Doctor",
         "assets": [
             {"name": "SHA256SUMS", "browser_download_url": "https://x/sums"},
+            {"name": "install.ps1", "browser_download_url": "https://x/ps1"},
             {"name": "VibeForma-0.2.0.zip", "browser_download_url": "https://x/z"},
         ],
     }))
@@ -67,6 +81,7 @@ def test_latest_release_picks_the_zip_asset(monkeypatch):
     assert release["version"] == (0, 2, 0)
     assert release["zip"] == "https://x/z"
     assert release["sums"] == "https://x/sums"
+    assert release["bootstrap"] == "https://x/ps1"
     assert release["body"] == "## Added\n- Doctor"
 
 
@@ -97,7 +112,7 @@ def test_changelog_excerpt_of_nothing_is_empty():
 
 
 def test_latest_release_without_zip_asset(monkeypatch):
-    monkeypatch.setattr(updater.urllib.request, "urlopen", _fake_urlopen({
+    monkeypatch.setattr(updater.urllib.request, "build_opener", _fake_opener({
         "tag_name": "v0.2.0",
         "assets": [],
     }))
@@ -105,6 +120,7 @@ def test_latest_release_without_zip_asset(monkeypatch):
     release = updater.latest_release()
     assert release["zip"] is None
     assert release["sums"] is None
+    assert release["bootstrap"] is None
 
 
 def test_parse_sha256sums_reads_lines_and_skips_garbage():
@@ -148,6 +164,37 @@ def test_download_file_refuses_a_non_https_url(tmp_path):
         updater.download_file("http://example.invalid/x.zip",
                               str(tmp_path / "x.zip"))
     assert not (tmp_path / "x.zip").exists()
+
+
+def test_download_file_rejects_a_non_https_redirect(tmp_path, monkeypatch):
+    import urllib.request
+
+    handler = updater._HttpsOnlyRedirectHandler()
+    req = urllib.request.Request("https://example.invalid/a")
+    with pytest.raises(ValueError, match="non-https redirect"):
+        handler.redirect_request(
+            req, None, 302, "Found", {}, "http://example.invalid/b")
+    with pytest.raises(ValueError, match="non-https redirect"):
+        handler.redirect_request(
+            req, None, 302, "Found", {}, "file:///C:/Windows/win.ini")
+
+    redirected = handler.redirect_request(
+        req, None, 302, "Found", {}, "https://objects.example.invalid/b")
+    assert redirected is not None
+    assert redirected.full_url == "https://objects.example.invalid/b"
+
+    class _FakeOpener:
+        def open(self, request, timeout=0):
+            return handler.redirect_request(
+                request, None, 302, "Found", {}, "http://evil.invalid/x.zip")
+
+    monkeypatch.setattr(updater.urllib.request, "build_opener",
+                        lambda *handlers: _FakeOpener())
+    dest = tmp_path / "x.zip"
+    with pytest.raises(ValueError, match="non-https redirect"):
+        updater.download_file("https://example.invalid/x.zip", str(dest))
+    assert not dest.exists()
+    assert not (tmp_path / "x.zip.part").exists()
 
 
 def test_is_source_checkout_needs_pyproject_and_no_marker(tmp_path):

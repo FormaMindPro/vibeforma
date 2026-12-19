@@ -151,7 +151,8 @@ def whisper_installed(cfg: dict[str, Any]) -> bool:
     missing. ``engine_entry`` for Whisper must never be reached when this is
     false, so the API never promises a channel that cannot load.
     """
-    return bool(str(cfg.get("model") or "").strip())
+    return bool(str(cfg.get("model") or "").strip()
+                or str(cfg.get("external_asr_url") or "").strip())
 
 
 def available(cfg: dict[str, Any]) -> list[str]:

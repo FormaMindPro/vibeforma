@@ -101,3 +101,55 @@ def test_session_respects_dictation_priority_and_opt_in_audio(tmp_path: Path) ->
     assert not os.path.exists(os.path.join(rec.folder, "you.wav"))
     assert not os.path.exists(os.path.join(rec.folder, "them.wav"))
     assert os.path.isfile(os.path.join(rec.folder, "transcript.md"))
+
+
+def test_corrupt_meta_and_transcript_lines_are_skipped(tmp_path: Path) -> None:
+    store = meetings.MeetingStore(str(tmp_path / "meetings"))
+    good = store.create_meeting(title="Good", started_at=1700000000.0)
+    store.append_segment(good.meeting_id, "you", 5.0, 7.0, "Second")
+    store.append_segment(good.meeting_id, "them", 1.0, 3.0, "First")
+    # Append bad lines: invalid JSON, NaN float, string float, non-dict JSON.
+    with open(os.path.join(good.folder, "transcript.jsonl"), "a", encoding="utf-8") as fh:
+        fh.write("{not json\n")
+        fh.write("[]\n")
+        fh.write('{"speaker":"you","start_s":NaN,"end_s":"bad","text":"Recovered"}\n')
+
+    # Non-dict meta.json must not crash list_meetings() or load_meeting().
+    bad_list_dir = tmp_path / "meetings" / "2024-01-01_badlist"
+    bad_list_dir.mkdir(parents=True)
+    (bad_list_dir / "meta.json").write_text("[1, 2, 3]", encoding="utf-8")
+
+    listed = store.list_meetings()
+    assert [m.meeting_id for m in listed] == [good.meeting_id]
+    assert store.load_meeting("badlist") is None
+
+    loaded = store.load_meeting(good.meeting_id)
+    assert loaded is not None
+    # Sorted by (start_s, end_s); NaN start_s safely becomes 0.0.
+    assert [s.text for s in loaded.segments] == ["Recovered", "First", "Second"]
+
+
+def test_srt_and_vtt_sanitize_blank_lines_and_tags() -> None:
+    rec = meetings.MeetingRecord(
+        meeting_id="abc123",
+        folder=".",
+        title="Sanitize",
+        segments=[
+            meetings.MeetingSegment(speaker="them", start_s=5.0, end_s=6.0, text="Later"),
+            meetings.MeetingSegment(
+                speaker="you",
+                start_s=1.0,
+                end_s=2.0,
+                text="Line 1\n\nLine 2 <tag> --> 00:00:09.000",
+            ),
+        ],
+    )
+    srt = meetings.export_srt(rec)
+    assert "Line 1\nLine 2" in srt
+    assert "\n\nLine 2" not in srt
+    assert srt.index("Line 1") < srt.index("Later")
+
+    vtt = meetings.export_vtt(rec)
+    assert "Line 1\nLine 2 &lt;tag&gt; --&gt; 00:00:09.000" in vtt
+    assert "\n\nLine 2" not in vtt
+    assert vtt.index("Line 1") < vtt.index("Later")

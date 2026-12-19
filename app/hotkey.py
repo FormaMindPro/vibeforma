@@ -34,12 +34,18 @@ def key_token(key: object) -> str:
 
     pynput hands over a Key member for named keys and a KeyCode for typed
     characters; only the identity matters here, never the keyboard state.
+    ASCII alphanumeric virtual-key codes resolve before ``char`` so that
+    Ctrl+Alt+<letter> control bytes and non-Latin layouts share one token.
     """
     if isinstance(key, str):
         return normalize_key(key)
     name = getattr(key, "name", None)
     if isinstance(name, str) and name:
         return normalize_key(name)
+    vk = getattr(key, "vk", None)
+    if (isinstance(vk, int) and not isinstance(vk, bool)
+            and (0x30 <= vk <= 0x39 or 0x41 <= vk <= 0x5A)):
+        return chr(vk).lower()
     char = getattr(key, "char", None)
     if char and not str(char).isspace():
         return str(char).lower()
@@ -248,6 +254,16 @@ class HoldHotkey:
         self._worker.stop()
         self._tracker.reset()
 
+    def _canonical(self, key: object) -> object:
+        listener = self._listener
+        canonical = getattr(listener, "canonical", None)
+        if callable(canonical):
+            try:
+                return canonical(key)
+            except Exception:  # noqa: BLE001 - fall back to raw key
+                return key
+        return key
+
     def _down(self, key: object, injected: bool = False) -> None:
         # Hook thread: only track the combo and post the event to the worker.
         # pynput reports injected events as well (the app's own Shift+Insert,
@@ -256,14 +272,14 @@ class HoldHotkey:
         # recording, so an injected release also never closes one.
         if injected:
             return
-        if self._tracker.press(key):
+        if self._tracker.press(self._canonical(key)):
             self._worker.dispatch(lambda: self._fire(self._on_press),
                                   self._listener)
 
     def _up(self, key: object, injected: bool = False) -> None:
         if injected:
             return
-        if self._tracker.release(key):
+        if self._tracker.release(self._canonical(key)):
             self._worker.dispatch(lambda: self._fire(self._on_release),
                                   self._listener)
 

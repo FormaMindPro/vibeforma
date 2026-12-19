@@ -201,6 +201,9 @@ def trailing_stop_phrase(words) -> tuple[int, str] | None:
     return span[0], span[2]
 
 
+_TEXT_FOLD = str.maketrans({"\u0451": "\u0435", "\u0401": "\u0415"})
+
+
 def trailing_stop_phrase_text(text: str) -> tuple[int, str] | None:
     """The last stop phrase in raw ``text``: ``(character index, phrase)``.
 
@@ -210,9 +213,10 @@ def trailing_stop_phrase_text(text: str) -> tuple[int, str] | None:
     it. The caller still decides from the audio whether the line was spoken.
     ``None`` means no stop phrase.
     """
+    folded = str(text or "").translate(_TEXT_FOLD)
     best: tuple[int, str] | None = None
     for phrase, pattern in _TEXT_PATTERNS:
-        for match in pattern.finditer(str(text or "")):
+        for match in pattern.finditer(folded):
             if best is None or match.start() > best[0]:
                 best = (match.start(), phrase)
     return best

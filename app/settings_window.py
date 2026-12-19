@@ -385,6 +385,7 @@ class _ScrollPane:
         self.canvas.bind("<Configure>", self._wide)
         self.host.bind("<Enter>", self._grab_wheel)
         self.host.bind("<Leave>", self._drop_wheel)
+        self.host.bind("<Destroy>", self._on_destroy, add="+")
 
     def _grow(self, _event=None):
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
@@ -408,18 +409,27 @@ class _ScrollPane:
             self._bar_shown = False
 
     def _grab_wheel(self, _event):
-        self.canvas.bind_all("<MouseWheel>", self._wheel)
+        with contextlib.suppress(tk.TclError):
+            self.canvas.bind_all("<MouseWheel>", self._wheel)
 
-    def _drop_wheel(self, _event):
-        self.canvas.unbind_all("<MouseWheel>")
+    def _drop_wheel(self, _event=None):
+        with contextlib.suppress(tk.TclError):
+            self.canvas.unbind_all("<MouseWheel>")
+
+    def _on_destroy(self, event=None):
+        if event is None or event.widget is self.host:
+            self._drop_wheel()
 
     def _wheel(self, event):
+        if not self.canvas.winfo_exists():
+            return
         # the list boxes and text fields keep their own wheel behaviour
         if isinstance(event.widget, (tk.Listbox, tk.Text)):
             return
-        if self.inner.winfo_reqheight() <= self.canvas.winfo_height() + 1:
-            return
-        self.canvas.yview_scroll(int(-event.delta / 120), "units")
+        with contextlib.suppress(tk.TclError):
+            if self.inner.winfo_reqheight() <= self.canvas.winfo_height() + 1:
+                return
+            self.canvas.yview_scroll(int(-event.delta / 120), "units")
 
 
 class _FillPane:
@@ -490,8 +500,10 @@ class SettingsWindow:
         self.win.title(self.tr("settings.title"))
         self.win.configure(bg=BG)
         self.win.resizable(True, True)
-        self.win.minsize(self._px(window_layout.MIN_W),
-                         self._px(window_layout.MIN_H))
+        _min_w, _min_h = window_layout.fit_size(
+            0, 0, self.win.winfo_screenwidth(), self.win.winfo_screenheight(),
+            winfx.dpi_factor(self.win))
+        self.win.minsize(_min_w, _min_h)
 
         self.rows = {}   # shared by the row helpers below
         self._search_index = []   # (text, section key, label or None, fg)
@@ -528,11 +540,7 @@ class SettingsWindow:
         self._fit_to_content(frames)
         self._show(tab if tab in self._scrolls else "record")
 
-        self.win.bind("<Control-f>", lambda _e: self._focus_search())
-        self.win.bind("<Control-F>", lambda _e: self._focus_search())
-        self.win.bind("<Control-k>", lambda _e: self._focus_search(global_jump=True))
-        self.win.bind("<Control-K>", lambda _e: self._focus_search(global_jump=True))
-        self.win.bind("<Control-s>", lambda _e: self._save())
+        self._install_shortcuts()
         self.win.bind("<Escape>", lambda _e: self.win.destroy())
         self.win.bind("<Configure>", self._on_win_resize, add="+")
         self._apply_responsive_layout(
@@ -893,10 +901,48 @@ class SettingsWindow:
         self.rows[f] += 1
         return note
 
-    def _copy_api(self, text):
+    def _install_shortcuts(self):
+        """Intercept Ctrl+F/K/S before Entry/Text class bindings (e.g. kill-line)."""
+        tag = f"VibeSettingsKeys_{id(self)}"
+
+        def _break(fn):
+            def _handler(_event):
+                fn()
+                return "break"
+            return _handler
+
+        bindings = (
+            ("<Control-f>", _break(self._focus_search)),
+            ("<Control-F>", _break(self._focus_search)),
+            ("<Control-k>", _break(lambda: self._focus_search(global_jump=True))),
+            ("<Control-K>", _break(lambda: self._focus_search(global_jump=True))),
+            ("<Control-s>", _break(self._save)),
+            ("<Control-S>", _break(self._save)),
+        )
+        for seq, handler in bindings:
+            self.win.bind(seq, handler)
+            self.win.bind_class(tag, seq, handler)
+
+        stack = [self.win]
+        while stack:
+            w = stack.pop()
+            if isinstance(w, (tk.Entry, ttk.Entry, ttk.Combobox, tk.Text)):
+                tags = list(w.bindtags())
+                if tag not in tags:
+                    tags.insert(1, tag)
+                    w.bindtags(tuple(tags))
+            stack.extend(w.winfo_children())
+
+    def _copy_api(self, text, sensitive=False):
         """Put a connection fact on the clipboard and say so."""
         self.win.clipboard_clear()
         self.win.clipboard_append(str(text))
+        if sensitive:
+            with contextlib.suppress(Exception):
+                self.win.update_idletasks()
+                import insert as insert_mod
+
+                insert_mod.exclude_from_clipboard_history()
         if hasattr(self, "ai_status"):
             self.ai_status.configure(text=self.tr("settings.ai_copied"))
 
@@ -1736,18 +1782,14 @@ class SettingsWindow:
         self._full(f, self.engine_box)
         self._note(f, self.tr("settings.note_engine"))
         ext_bar = tk.Frame(f, bg=FIELD_BG)
-        ext_url = str(self.cfg.get("external_asr_url") or "").strip()
-        ext_msg = (
-            self.tr("settings.voicestudio_slot_active", url=ext_url)
-            if ext_url
-            else self.tr("settings.voicestudio_slot_hint")
-        )
-        tk.Label(
-            ext_bar, text=ext_msg, font=("Segoe UI", 9),
-            fg="#9FE0A8" if ext_url else DIM, bg=FIELD_BG,
+        self._voicestudio_banner_lbl = tk.Label(
+            ext_bar, text="", font=("Segoe UI", 9),
+            fg=DIM, bg=FIELD_BG,
             anchor="w", justify="left", wraplength=self._px(390),
-        ).pack(side="left", fill="x", expand=True, padx=(self._px(10), self._px(6)),
-               pady=self._px(6))
+        )
+        self._voicestudio_banner_lbl.pack(
+            side="left", fill="x", expand=True,
+            padx=(self._px(10), self._px(6)), pady=self._px(6))
         tk.Button(
             ext_bar, text=self.tr("settings.open_connect_btn"),
             command=lambda: self._show("connect"),
@@ -1755,7 +1797,21 @@ class SettingsWindow:
             cursor="hand2", padx=self._px(8), pady=self._px(2),
         ).pack(side="right", padx=(0, self._px(8)), pady=self._px(6))
         self._full(f, ext_bar)
+        self._refresh_voicestudio_banner()
         self._engine_drawn = self._engine_code()
+
+    def _refresh_voicestudio_banner(self):
+        lbl = getattr(self, "_voicestudio_banner_lbl", None)
+        if lbl is None:
+            return
+        ext_url = str(self.cfg.get("external_asr_url") or "").strip()
+        ext_msg = (
+            self.tr("settings.voicestudio_slot_active", url=ext_url)
+            if ext_url
+            else self.tr("settings.voicestudio_slot_hint")
+        )
+        with contextlib.suppress(tk.TclError):
+            lbl.configure(text=ext_msg, fg="#9FE0A8" if ext_url else DIM)
 
     def _on_engine_pick(self):
         """A click on the engine row: the service loads it in its own thread."""
@@ -1822,16 +1878,6 @@ class SettingsWindow:
         folders a person may add, so one engine never shows two choosers.
         """
         c = self.cfg
-        ext_url = str(c.get("external_asr_url") or "").strip()
-        if ext_url:
-            vs_box = tk.Frame(f, bg=FIELD_BG)
-            tk.Label(
-                vs_box,
-                text=self.tr("settings.voicestudio_slot_active", url=ext_url),
-                font=("Segoe UI", 9, "bold"), fg="#9FE0A8", bg=FIELD_BG,
-                anchor="w", justify="left", wraplength=self._px(500),
-            ).pack(fill="x", padx=self._px(12), pady=self._px(8))
-            self._full(f, vs_box)
         self._head(f, self.tr("model.g"))
         self.v_model = tk.StringVar(
             value=str(c.get("model", DEFAULT_MODEL) or ""))
@@ -2595,14 +2641,26 @@ class SettingsWindow:
         # -- actions ---------------------------------------------------------
         actions = tk.Frame(f, bg=BG)
         actions.pack(fill="x", padx=self._px(18), pady=(0, self._px(2)))
+        actions_top = tk.Frame(actions, bg=BG)
+        actions_top.pack(fill="x", pady=(0, self._px(3)))
+        actions_bottom = tk.Frame(actions, bg=BG)
+        actions_bottom.pack(fill="x")
         for key, text, command in (
                 ("copy", "history.copy", self._copy_selected),
                 ("paste", "history.paste_again", self._paste_again_selected),
                 ("retry", "history.retry", self._retranscribe_selected),
-                ("dict", "history.to_dictionary", self._pair_from_selected),
+                ("dict", "history.to_dictionary", self._pair_from_selected)):
+            button = tk.Button(actions_top, text=self.tr(text), command=command,
+                               bg="#22262E", fg=FG, relief="flat",
+                               activebackground="#2A2F38",
+                               activeforeground=FG, cursor="hand2",
+                               padx=self._px(6))
+            button.pack(side="left", padx=(0, self._px(6)))
+            self._his_buttons[key] = button
+        for key, text, command in (
                 ("delete", "history.delete", self._delete_selected),
                 ("clear", "history.clear", self._clear_history)):
-            button = tk.Button(actions, text=self.tr(text), command=command,
+            button = tk.Button(actions_bottom, text=self.tr(text), command=command,
                                bg="#22262E", fg=FG, relief="flat",
                                activebackground="#2A2F38",
                                activeforeground=FG, cursor="hand2",
@@ -2615,7 +2673,7 @@ class SettingsWindow:
         for key, text, command in (
                 ("undo", "history.undo", self._undo_last),
                 ("restore", "history.restore", self._restore_clipboard)):
-            button = tk.Button(actions, text=self.tr(text), command=command,
+            button = tk.Button(actions_bottom, text=self.tr(text), command=command,
                                bg="#22262E", fg=FG, relief="flat",
                                activebackground="#2A2F38",
                                activeforeground=FG, cursor="hand2",
@@ -2737,7 +2795,8 @@ class SettingsWindow:
              lambda: self._copy_api(
                  connect.api_endpoint(self._ai_actual_port()))),
             ("settings.copy_token",
-             lambda: self._copy_api(str(self.cfg.get("http_token") or ""))),
+             lambda: self._copy_api(
+                 str(self.cfg.get("http_token") or ""), sensitive=True)),
         ):
             button = tk.Button(f, text=self.tr(text_key), command=action,
                                padx=self._px(14), pady=self._px(4),
@@ -2746,7 +2805,7 @@ class SettingsWindow:
             self._full(f, button)
         self._ai_copy_button = tk.Button(
             f, text=self.tr("settings.copy_ai"),
-            command=lambda: self._copy_api(self._ai_instruction()),
+            command=lambda: self._copy_api(self._ai_instruction(), sensitive=True),
             padx=self._px(16), pady=self._px(6),
             bg=ACCENT, fg="white", relief="flat",
             activebackground="#1B6EC2", activeforeground="white",
@@ -3019,6 +3078,11 @@ class SettingsWindow:
         self._set_ext_asr_status(self.tr("settings.checking"), DIM)
 
         def finish(status):
+            try:
+                if not self.win.winfo_exists():
+                    return
+            except tk.TclError:
+                return
             if not status.ok:
                 text, color = self._format_ext_asr_status(status)
                 self._set_ext_asr_status(text, color)
@@ -3056,7 +3120,7 @@ class SettingsWindow:
 
         def worker():
             status = external_asr.probe_server(url, token=token)
-            with contextlib.suppress(tk.TclError):
+            with contextlib.suppress(tk.TclError, RuntimeError):
                 self.win.after(0, lambda: finish(status))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -3321,7 +3385,8 @@ class SettingsWindow:
                         self.output_preview_lbl.configure(
                             text=display, fg="#9FE0A8" if stages else DIM)
 
-            self.win.after(0, _apply)
+            with contextlib.suppress(tk.TclError, RuntimeError):
+                self.win.after(0, _apply)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -4181,9 +4246,13 @@ class SettingsWindow:
                 return
             mb = process_ram_mb()
             self.ram_lbl.configure(text=self.tr("settings.ram", mb=mb))
+        except tk.TclError:
+            return
         except Exception as e:  # noqa: BLE001 - the window must survive any Tk failure
-            self.ram_lbl.configure(text=f"RAM: {e}")
-        self.win.after(1500, self._refresh_ram)
+            with contextlib.suppress(tk.TclError):
+                self.ram_lbl.configure(text=f"RAM: {e}")
+        with contextlib.suppress(tk.TclError):
+            self.win.after(1500, self._refresh_ram)
 
     def _set_snippets(self, entries):
         """The Snippets tab reports its list; Save writes it to config."""
@@ -4303,6 +4372,7 @@ class SettingsWindow:
         # The window stays open: the confirmation is visible right here.
         self.save_status.configure(text=self.tr("settings.saved"))
         self._refresh_ai_block()
+        self._refresh_voicestudio_banner()
         # A saved language decides which engines the rows may offer.
         self._refresh_dictation_rows(force=True)
         if model_changed:

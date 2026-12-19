@@ -1084,3 +1084,93 @@ def test_existing_config_keeps_its_pair_and_pulls_no_new_weights(
     assert spy.calls == [{"models": ["medium"], "gigaam_ready": True}]
     cfg = json.loads((target / "config.json").read_text(encoding="utf-8"))
     assert cfg["model"] == "medium" and cfg["gigaam_model"] == "v4_ctc"
+
+
+@pytest.mark.windows
+def test_existing_gigaam_only_config_skips_wizard_and_whisper(
+        monkeypatch, tmp_path):
+    target = tmp_path / "vf"
+    target.mkdir()
+    (target / "main.py").write_text("old", encoding="utf-8")
+    (target / "run.cmd").write_text("old", encoding="utf-8")
+    (target / "config.json").write_text(json.dumps({
+        "model": "", "engine": "gigaam", "gigaam_model": "v4_ctc",
+        "language": "ru"}), encoding="utf-8")
+    card432_argv(monkeypatch, target, tmp_path / "install.log")
+    monkeypatch.setattr(install.subprocess, "run", fake_installer_run)
+    monkeypatch.setattr(install, "write_uninstall_entry", lambda *a, **k: True)
+    monkeypatch.setattr(install, "detect_compute", lambda cpu: ("cpu", "int8"))
+    monkeypatch.setattr(install, "choose_setup",
+                        lambda *a, **k: pytest.fail("dialog opened for GigaAM-only"))
+    spy = StepSpy(ready=["v4_ctc"])
+    monkeypatch.setattr(install, "models_step", spy)
+
+    assert install.main() == 0
+    assert spy.calls == [{"models": ["v4_ctc"], "gigaam_ready": True}]
+    cfg = json.loads((target / "config.json").read_text(encoding="utf-8"))
+    assert cfg["model"] == ""
+    assert cfg["engine"] == "gigaam"
+    assert cfg["gigaam_model"] == "v4_ctc"
+
+
+@pytest.mark.windows
+def test_existing_external_asr_config_skips_wizard_and_downloads(
+        monkeypatch, tmp_path):
+    target = tmp_path / "vf"
+    target.mkdir()
+    (target / "main.py").write_text("old", encoding="utf-8")
+    (target / "run.cmd").write_text("old", encoding="utf-8")
+    (target / "config.json").write_text(json.dumps({
+        "model": "", "external_asr_url": "http://127.0.0.1:3900",
+        "language": "en"}), encoding="utf-8")
+    card432_argv(monkeypatch, target, tmp_path / "install.log")
+    monkeypatch.setattr(install.subprocess, "run", fake_installer_run)
+    monkeypatch.setattr(install, "write_uninstall_entry", lambda *a, **k: True)
+    monkeypatch.setattr(install, "detect_compute", lambda cpu: ("cpu", "int8"))
+    monkeypatch.setattr(install, "choose_setup",
+                        lambda *a, **k: pytest.fail("dialog opened for external ASR"))
+    monkeypatch.setattr(install, "check_disk",
+                        lambda *a, **k: pytest.fail("check_disk ran for external ASR"))
+    spy = StepSpy(ready=[])
+    monkeypatch.setattr(install, "models_step", spy)
+
+    assert install.main() == 0
+    assert spy.calls == [{"models": [], "gigaam_ready": True}]
+    cfg = json.loads((target / "config.json").read_text(encoding="utf-8"))
+    assert cfg["model"] == ""
+    assert cfg["external_asr_url"] == "http://127.0.0.1:3900"
+
+
+@pytest.mark.windows
+def test_preflight_blocks_when_service_is_running(monkeypatch, tmp_path):
+    target = tmp_path / "vf"
+    target.mkdir()
+    (target / "main.py").write_text("old", encoding="utf-8")
+    (target / "run.cmd").write_text("old", encoding="utf-8")
+    (target / "service.lock").write_text(str(os.getpid()), encoding="ascii")
+    log = tmp_path / "install.log"
+    card432_argv(monkeypatch, target, log, "--model", "small")
+    monkeypatch.delenv("VIBEFORMA_UPDATE_PARENT_PID", raising=False)
+    monkeypatch.setattr(install, "copy_app",
+                        lambda *a, **k: pytest.fail("copy_app ran while live"))
+
+    assert install.main() == 1
+    assert "running" in log.read_text(encoding="utf-8").lower()
+    assert (target / "main.py").read_text(encoding="utf-8") == "old"
+
+
+@pytest.mark.windows
+def test_preflight_allows_matching_update_parent_pid(monkeypatch, tmp_path):
+    target = tmp_path / "vf"
+    target.mkdir()
+    (target / "main.py").write_text("old", encoding="utf-8")
+    (target / "run.cmd").write_text("old", encoding="utf-8")
+    (target / "service.lock").write_text(str(os.getpid()), encoding="ascii")
+    card432_argv(monkeypatch, target, tmp_path / "install.log",
+                 "--model", "small")
+    monkeypatch.setenv("VIBEFORMA_UPDATE_PARENT_PID", str(os.getpid()))
+    monkeypatch.setattr(install.subprocess, "run", fake_installer_run)
+    monkeypatch.setattr(install, "write_uninstall_entry", lambda *a, **k: True)
+    monkeypatch.setattr(install, "models_step", StepSpy(ready=["small"]))
+
+    assert install.main() == 0
