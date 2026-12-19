@@ -1,3 +1,16 @@
+## 0.6.5 — 2026-12-19
+
+### Added
+- **Meetings core (`app/meetings.py`, `app/meeting_notes.py`, opt-in).**
+  Headless dual-stream meeting store (`"you"` / `"them"`) with dictation
+  priority, Markdown/SRT/VTT exports, `_trash/` retention policy (`24h`/`7d`/
+  `30d`/`forever`), opt-in raw audio (`meetings_save_audio = False`), local
+  heuristic chapters/summary, and optional OpenCode V2 writer hook.
+
+### Fixed
+- **English-only docs check.** Removed Russian example phrases from
+  `CHANGELOG.md` and `README.md` so `tests/test_english_only.py` passes.
+
 ## 0.6.4 — 2026-12-19
 
 ### Added
@@ -19,7 +32,7 @@
 - **Four Hex-inspired OpenCode V2 features (`app/opencode_client.py`).**
   - *Short dictations fast* (`opencode_min_words = 5`, `0` = always rewrite)
   - *Voice rewrite trigger* (`opencode_voice_rewrite = True`, e.g. trailing
-    `rewrite this ...` / `перепиши это ...`, bypassing `opencode_min_words`)
+    `rewrite this ...` or equivalent Russian triggers, bypassing `opencode_min_words`)
   - *Agent prompt mode* (`opencode_mode`: `"cleanup"` | `"agent_prompt"`,
     overridable per app profile)
   - *Style guide file* (`opencode_style_file`, bounded 16 KB local `.md`/`.txt`)

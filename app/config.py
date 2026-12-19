@@ -8,7 +8,7 @@ from typing import Any
 import dictionary
 import snippets
 
-VERSION = "0.6.4"
+VERSION = "0.6.5"
 
 SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
 # The service folder holds run.cmd and main.py both in a source checkout
@@ -154,6 +154,11 @@ DEFAULTS = {
     "annotate_use_opencode_vision": False, # optional OpenCode vision summary (off)
     "annotate_max_files": 50,           # keep at most N saved PNG captures
     "annotate_max_age_days": 7,         # auto-prune PNG captures older than N days
+    # Optional local Meetings mode (mic + WASAPI loopback, opt-in, no bot).
+    "meetings_enabled": False,
+    "meetings_dir": "",                 # empty = Documents\VibeForma\Meetings
+    "meetings_retention": "7d",         # 24h | 7d | 30d | forever
+    "meetings_save_audio": False,       # keep raw you.wav / them.wav (opt-in)
     "history": False,                   # keep a local dictation history (opt-in)
     "history_app": False,               # remember the target app in the history
     "history_audio": False,             # keep the WAV of each dictation (opt-in)

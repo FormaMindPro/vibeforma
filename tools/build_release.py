@@ -82,6 +82,8 @@ APP_FILES = (
     "app/insert.py",
     "app/keymap.py",
     "app/main.py",
+    "app/meetings.py",
+    "app/meeting_notes.py",
     "app/mcp.cmd",
     "app/model_catalog.py",
     "app/model_files.py",
