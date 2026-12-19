@@ -1,3 +1,17 @@
+## 0.6.1 — 2026-12-19
+
+### Fixed
+- **OpenCode V2 `Model.Ref` payload.** `app/opencode_client.py` now sends
+  `{"providerID": ..., "id": ...}` (including nested slashes such as
+  `openrouter/meta/muse-ember-1.1`) and resolves bare model IDs via
+  `GET /api/model`, matching OpenCode `2.6.4`.
+- **Clearer smart-cleanup UI labels.** Renamed the OpenCode section in EN/RU
+  locales to explain that it only sends the recognized text to a model already
+  configured in the running OpenCode service.
+- **Linux CI permissions in `test_opencode_client.py`.** `_write_reg()` sets
+  `0o600` on POSIX so the test registration files satisfy the owner-only
+  security check on Ubuntu runners.
+
 ## 0.6.0 — 2026-12-19
 
 ### Added

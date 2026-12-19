@@ -159,6 +159,8 @@ def _write_reg(directory: Path, name: str, port: int, state: _MockOpenCodeState,
         "version": state.version if version is None else version,
     }
     path.write_text(json.dumps(payload), encoding="utf-8")
+    if os.name != "nt":
+        os.chmod(path, 0o600)
     return path
 
 

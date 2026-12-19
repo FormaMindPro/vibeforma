@@ -32,7 +32,7 @@
   <a href="https://github.com/FormaMindPro/vibeforma/issues">Issues</a>
 </p>
 
-> **VibeForma 0.6.0** adds pinned `/whisper/v1` and `/gigaam/v1` API channels, optional Hex-compatible **OpenCode V2** dictation rewriting, an **external OpenAI-compatible ASR slot (VoiceStudio preset)** to avoid duplicate Whisper weights, the `--external-asr-url` installer flag, and a responsive settings window. See [What's new](#whats-new-in-060).
+> **VibeForma 0.6.1** fixes OpenCode V2 `Model.Ref` model selection (`provider/id`, e.g. `openrouter/meta/muse-ember-1.1`), clarifies the smart-cleanup UI labels, and restores green Linux CI. See [What's new](#whats-new-in-061).
 
 ## What is VibeForma
 
@@ -57,6 +57,10 @@ The same app transcribes audio and video files, including whole folders, on the 
 | Integrations | CLI, MCP server for AI agents, local HTTP API on `127.0.0.1`, OpenAI-compatible endpoint, job API, stdin hook |
 | Own archive | dictionary, snippets, application profiles, history (opt-in, its sound a separate opt-in, per-entry re-recognition), statistics — files next to `config.json` |
 | Price | free and open source, MIT |
+
+## What's new in 0.6.1
+
+- **OpenCode V2 `Model.Ref` & clearer labels.** Model selection sends `{"providerID", "id"}` (supports `openrouter/meta/muse-ember-1.1`), bare IDs resolve via `/api/model`, smart-cleanup labels are clearer, and Linux CI registration permissions (`0o600`) are fixed.
 
 ## What's new in 0.6.0
 
