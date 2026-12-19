@@ -1,0 +1,400 @@
+"""Tests for the Hex-compatible OpenCode V2 HTTP client."""
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import secrets
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+APP_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "app")
+if APP_DIR not in sys.path:
+    sys.path.insert(0, APP_DIR)
+
+import config  # noqa: E402
+import opencode_client  # noqa: E402
+
+
+class _MockOpenCodeState:
+    def __init__(self, secret: str = "", pid: int = 4242,
+                 version: str = "2.6.4") -> None:
+        self.password = secret or secrets.token_hex(12)
+        self.pid = pid
+        self.version = version
+        self.requests: list[tuple[str, str, dict[str, Any] | None]] = []
+        self.generate_handlers: dict[str, list[tuple[int, Any, bool]]] = {}
+        self.chunked_generate = False
+        self.delay_s = 0.0
+        self.models: list[dict[str, Any]] = [
+            {
+                "id": "deepseek-v4.1-flash",
+                "modelID": "deepseek-v4.1-flash",
+                "providerID": "opencode-go",
+                "name": "DeepSeek V4.1 Flash",
+                "type": "chat",
+                "enabled": True,
+                "status": "active",
+            },
+            {
+                "id": "disabled-model",
+                "modelID": "disabled-model",
+                "providerID": "test",
+                "name": "Disabled",
+                "type": "chat",
+                "enabled": False,
+                "status": "active",
+            },
+            {
+                "id": "embed-model",
+                "modelID": "embed-model",
+                "providerID": "test",
+                "name": "Embed",
+                "type": "embedding",
+                "enabled": True,
+                "status": "active",
+            },
+        ]
+        self.default_model: dict[str, Any] = self.models[0]
+
+
+def _make_server(state: _MockOpenCodeState) -> tuple[ThreadingHTTPServer, int]:
+    expected_auth = "Basic " + base64.b64encode(
+        f"opencode:{state.password}".encode()
+    ).decode("ascii")
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send_json(self, status: int, body: Any, *, chunked: bool = False) -> None:
+            raw = json.dumps(body).encode("utf-8") if body is not None else b""
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            try:
+                if chunked:
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    mid = max(1, len(raw) // 2)
+                    for part in (raw[:mid], raw[mid:]):
+                        self.wfile.write(f"{len(part):x}\r\n".encode("ascii"))
+                        self.wfile.write(part + b"\r\n")
+                    self.wfile.write(b"0\r\n\r\n")
+                else:
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    if raw:
+                        self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                return
+
+        def _authorized(self) -> bool:
+            return self.headers.get("Authorization") == expected_auth
+
+        def do_GET(self) -> None:
+            if not self._authorized():
+                self._send_json(401, {"error": "unauthorized"})
+                return
+            state.requests.append(("GET", self.path, None))
+            if self.path == "/api/info":
+                self._send_json(200, {"pid": state.pid, "version": state.version})
+            elif self.path == "/api/model/default":
+                self._send_json(200, {"data": state.default_model, "location": "test"})
+            elif self.path == "/api/model":
+                self._send_json(200, {"data": state.models, "location": "test"})
+            else:
+                self._send_json(404, None)
+
+        def do_POST(self) -> None:
+            if not self._authorized():
+                self._send_json(401, {"error": "unauthorized"})
+                return
+            length = int(self.headers.get("Content-Length") or "0")
+            raw = self.rfile.read(length) if length > 0 else b""
+            payload = json.loads(raw.decode("utf-8")) if raw else None
+            state.requests.append(("POST", self.path, payload))
+            if state.delay_s > 0:
+                time.sleep(state.delay_s)
+            queue = state.generate_handlers.get(self.path)
+            if queue:
+                status, body, chunked = queue.pop(0) if len(queue) > 1 else queue[0]
+                self._send_json(status, body, chunked=chunked or state.chunked_generate)
+                return
+            if self.path == "/api/experimental/generate/text":
+                self._send_json(
+                    200,
+                    {"data": {"text": "Cleaned output."}},
+                    chunked=state.chunked_generate,
+                )
+            else:
+                self._send_json(404, None)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = int(server.server_address[1])
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, port
+
+
+def _write_reg(directory: Path, name: str, port: int, state: _MockOpenCodeState,
+               *, host: str = "http://127.0.0.1", pid: int | None = None,
+               version: str | None = None) -> Path:
+    path = directory / name
+    payload: dict[str, Any] = {
+        "id": "svc-1",
+        "password": state.password,
+        "pid": state.pid if pid is None else pid,
+        "url": f"{host}:{port}",
+        "version": state.version if version is None else version,
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def test_config_defaults_opt_in() -> None:
+    assert config.DEFAULTS["opencode_enabled"] is False
+    assert config.DEFAULTS["opencode_model"] == ""
+    assert config.DEFAULTS["opencode_prompt"] == ""
+    assert config.DEFAULTS["opencode_timeout_s"] == 8
+    assert config.DEFAULTS["opencode_state_dir"] == ""
+    assert config.DEFAULTS["opencode_send_vocabulary"] is True
+
+
+def test_discover_and_privacy(tmp_path: Path) -> None:
+    token = secrets.token_hex(12)
+    state = _MockOpenCodeState(secret=token)
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state)
+        svc = opencode_client.discover_service(str(tmp_path))
+        assert svc is not None
+        assert svc.pid == state.pid
+        assert svc.version == "2.6.4"
+        assert svc.base_url == f"http://127.0.0.1:{port}"
+        assert token not in repr(svc)
+        assert token not in str(svc)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_discover_rejects_non_loopback_and_falls_back_to_channel(tmp_path: Path) -> None:
+    state = _MockOpenCodeState()
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state, host="http://example.com")
+        _write_reg(tmp_path, "service-dev.json", port, state, host="http://localhost")
+        svc = opencode_client.discover_service(str(tmp_path))
+        assert svc is not None
+        assert svc.registration_path.endswith("service-dev.json")
+        assert svc.host == "127.0.0.1"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_discover_rejects_stale_pid_and_version_mismatch(tmp_path: Path) -> None:
+    state = _MockOpenCodeState(pid=4242, version="2.6.4")
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state, pid=9999)
+        assert opencode_client.discover_service(str(tmp_path)) is None
+        _write_reg(tmp_path, "service.json", port, state, pid=4242, version="1.0.0")
+        assert opencode_client.discover_service(str(tmp_path)) is None
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_models_list_and_default(tmp_path: Path) -> None:
+    state = _MockOpenCodeState()
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state)
+        svc = opencode_client.discover_service(str(tmp_path))
+        assert svc is not None
+        default = opencode_client.default_model(svc)
+        assert default is not None
+        assert default.id == "deepseek-v4.1-flash"
+        assert default.provider_id == "opencode-go"
+        models = opencode_client.list_models(svc)
+        assert [m.id for m in models] == ["deepseek-v4.1-flash"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_generate_text_chunked_and_fallback_chain(tmp_path: Path) -> None:
+    state = _MockOpenCodeState()
+    state.chunked_generate = True
+    state.generate_handlers = {
+        "/api/experimental/generate/text": [(404, None, False)],
+        "/api/experimental/generate": [(404, None, False)],
+        "/api/generate": [(200, {"data": {"text": "From legacy route."}}, True)],
+    }
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state)
+        svc = opencode_client.discover_service(str(tmp_path))
+        assert svc is not None
+        out = opencode_client.generate_text(
+            svc, "clean this", model_id="deepseek-v4.1-flash"
+        )
+        assert out == "From legacy route."
+        posts = [r[1] for r in state.requests if r[0] == "POST"]
+        assert posts == [
+            "/api/experimental/generate/text",
+            "/api/experimental/generate",
+            "/api/generate",
+        ]
+        sent_payload = next(r[2] for r in state.requests if r[0] == "POST")
+        assert sent_payload == {"prompt": "clean this", "model": "deepseek-v4.1-flash"}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_tagged_404_does_not_fallback(tmp_path: Path) -> None:
+    state = _MockOpenCodeState()
+    state.generate_handlers = {
+        "/api/experimental/generate/text": [
+            (404, {"error": {"code": "workspace_missing", "message": "No workspace"}}, False)
+        ],
+    }
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state)
+        svc = opencode_client.discover_service(str(tmp_path))
+        assert svc is not None
+        with pytest.raises(opencode_client.OpenCodeError, match="No workspace"):
+            opencode_client.generate_text(svc, "hello")
+        posts = [r[1] for r in state.requests if r[0] == "POST"]
+        assert posts == ["/api/experimental/generate/text"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_transient_model_unavailable_retries_once(tmp_path: Path) -> None:
+    state = _MockOpenCodeState()
+    state.generate_handlers = {
+        "/api/experimental/generate/text": [
+            (503, {"error": {"message": "Model unavailable while booting"}}, False),
+            (200, {"data": {"text": "Recovered."}}, False),
+        ],
+    }
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state)
+        svc = opencode_client.discover_service(str(tmp_path))
+        assert svc is not None
+        assert opencode_client.generate_text(svc, "hello", timeout_s=4.0) == "Recovered."
+        posts = [r[1] for r in state.requests if r[0] == "POST"]
+        assert len(posts) == 2
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_generate_text_cancel_and_timeout(tmp_path: Path) -> None:
+    state = _MockOpenCodeState()
+    state.delay_s = 1.5
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state)
+        svc = opencode_client.discover_service(str(tmp_path))
+        assert svc is not None
+
+        evt = threading.Event()
+        evt.set()
+        with pytest.raises(opencode_client.OpenCodeCancelled):
+            opencode_client.generate_text(svc, "hello", cancel_evt=evt)
+
+        with pytest.raises(opencode_client.OpenCodeError, match="TimeoutError"):
+            opencode_client.generate_text(svc, "hello", timeout_s=1.0)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_rewrite_dictation_opt_in_profiles_and_fail_open(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Disabled by default: returns original without touching disk or network.
+    out, changed = opencode_client.rewrite_dictation(
+        "raw phrase", {"opencode_enabled": False, "opencode_state_dir": str(tmp_path)}
+    )
+    assert (out, changed) == ("raw phrase", False)
+
+    # Enabled but service not running: fails open cleanly.
+    caplog.set_level(logging.INFO)
+    logger = logging.getLogger("test_opencode")
+    out, changed = opencode_client.rewrite_dictation(
+        "raw phrase",
+        {"opencode_enabled": True, "opencode_state_dir": str(tmp_path)},
+        log=logger,
+    )
+    assert (out, changed) == ("raw phrase", False)
+
+    token = secrets.token_hex(12)
+    state = _MockOpenCodeState(secret=token)
+    state.generate_handlers = {
+        "/api/experimental/generate/text": [
+            (200, {"data": {"text": "\u00ab\u041f\u0440\u0438\u0432\u0435\u0442, \u043c\u0438\u0440!\u00bb"}}, False)
+        ]
+    }
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state)
+        cfg = {
+            "opencode_enabled": True,
+            "opencode_state_dir": str(tmp_path),
+            "opencode_send_vocabulary": True,
+        }
+        # Per-app profile can disable rewriting even when globally enabled.
+        out, changed = opencode_client.rewrite_dictation(
+            "raw", cfg, profile={"name": "Terminal", "opencode_enabled": False}
+        )
+        assert (out, changed) == ("raw", False)
+
+        # Enabled: sends vocabulary + app name, strips outer quotes.
+        out, changed = opencode_client.rewrite_dictation(
+            "\u043f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440",
+            cfg,
+            profile={"name": "Editor", "opencode_prompt": "Custom rule"},
+            vocabulary=["VibeForma", "GigaAM", "vibeforma"],
+            log=logger,
+        )
+        assert out == "\u041f\u0440\u0438\u0432\u0435\u0442, \u043c\u0438\u0440!"
+        assert changed is True
+        sent_prompt = next(r[2]["prompt"] for r in state.requests if r[0] == "POST")
+        assert "Custom rule" in sent_prompt
+        assert "Target application: Editor." in sent_prompt
+        assert "Preferred spellings: VibeForma, GigaAM." in sent_prompt
+        assert token not in caplog.text
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_parse_loopback_url_rejects_invalid() -> None:
+    assert opencode_client._parse_loopback_url("http://127.0.0.1:4096") == ("127.0.0.1", 4096)
+    assert opencode_client._parse_loopback_url("http://localhost:4096") == ("127.0.0.1", 4096)
+    assert opencode_client._parse_loopback_url("http://0.0.0.0:4096") == ("127.0.0.1", 4096)
+    assert opencode_client._parse_loopback_url("http://[::1]:4096") == ("::1", 4096)
+    assert opencode_client._parse_loopback_url("http://[::]:4096") == ("::1", 4096)
+    assert opencode_client._parse_loopback_url("https://127.0.0.1:4096") is None
+    assert opencode_client._parse_loopback_url("http://example.com:4096") is None
+    assert opencode_client._parse_loopback_url("http://user:pw@127.0.0.1:4096") is None
+    assert opencode_client._parse_loopback_url("http://127.0.0.1") is None

@@ -8,7 +8,7 @@ from typing import Any
 import dictionary
 import snippets
 
-VERSION = "0.5.25"
+VERSION = "0.6.0"
 
 SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
 # The service folder holds run.cmd and main.py both in a source checkout
@@ -117,6 +117,13 @@ DEFAULTS = {
     # present only where its package and torch are installed.
     "engine": "whisper",                # whisper | gigaam
     "gigaam_model": "v4_rnnt",          # checkpoint id, see engine_catalog.GIGAAM_MODELS
+    # Optional external OpenAI-compatible ASR (e.g. VoiceStudio on
+    # http://127.0.0.1:3900) used in place of local faster-whisper weights.
+    "external_asr_url": "",
+    "external_asr_token": "",           # optional Bearer token (never logged)
+    "external_asr_model": "",           # empty = "whisper-1" (VoiceStudio active engine)
+    "external_asr_timeout_s": 60,       # file transcription deadline, 5-600 s
+    "external_asr_dictation_timeout_s": 20,  # dictation deadline, 3-120 s
     "device": "cuda",
     "compute_type": "float16",
     "language": "en",                   # pinned exactly: a LANGS code, never guessed
@@ -129,6 +136,13 @@ DEFAULTS = {
     "app_profiles": [],                 # per-app dictionary and snippets
     "text_rules": False,                # backtrack and spoken lists (opt-in)
     "text_cleanup": False,              # numbers, fillers, capitals (opt-in)
+    # Optional OpenCode V2 rewrite (Hex-compatible local service, opt-in).
+    "opencode_enabled": False,
+    "opencode_model": "",               # catalog model id; empty = server default
+    "opencode_prompt": "",              # empty = built-in cleanup instruction
+    "opencode_timeout_s": 8,            # request deadline, kept inside 1-30 s
+    "opencode_state_dir": "",           # empty = $XDG_STATE_HOME/opencode
+    "opencode_send_vocabulary": True,   # include dictionary/hotwords in prompt
     "history": False,                   # keep a local dictation history (opt-in)
     "history_app": False,               # remember the target app in the history
     "history_audio": False,             # keep the WAV of each dictation (opt-in)

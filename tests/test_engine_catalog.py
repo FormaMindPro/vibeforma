@@ -200,15 +200,30 @@ def test_refusals_carry_the_active_names():
         assert payload["active_model"] == "v4_rnnt"
 
 
-def test_api_retired_names_the_one_address():
-    refusal = api_engines.api_retired({"engine": "whisper", "model": "small"})
+def test_pinned_paths_name_their_engine():
+    assert api_engines.entry_path("whisper") == "/whisper/v1"
+    assert api_engines.entry_path("GigaAM") == "/gigaam/v1"
+    assert api_engines.entry_path("") == ""
+    assert api_engines.engine_base_url(
+        8787, "whisper") == "http://127.0.0.1:8787/whisper/v1"
+    assert api_engines.engine_base_url(
+        8787, "gigaam") == "http://127.0.0.1:8787/gigaam/v1"
+    assert api_engines.api_base_url(8787) == "http://127.0.0.1:8787/v1"
+    # A pinned request takes the engine from its path, the model from settings.
+    cfg = {"engine": "whisper", "model": "small", "gigaam_model": "v4_rnnt"}
+    assert api_engines.pair_for(cfg, "gigaam") == ("gigaam", "v4_rnnt")
+    assert api_engines.pair_for(cfg, "") == ("whisper", "small")
+
+
+def test_a_loading_engine_is_named_with_its_own_address():
+    refusal = api_engines.engine_loading("whisper", "small")
 
     payload = refusal.payload()
-    assert refusal.status == 410
-    assert payload["code"] == "api_retired"
-    assert payload["address"] == "/v1"
-    assert payload["active_engine"] == "whisper"
-    assert payload["active_model"] == "small"
+    assert refusal.status == 503
+    assert payload["code"] == "engine_loading"
+    assert payload["engine"] == "whisper"
+    assert payload["model"] == "small"
+    assert payload["address"] == "/whisper/v1"
 
 
 def test_available_lists_only_engines_that_can_answer(monkeypatch):

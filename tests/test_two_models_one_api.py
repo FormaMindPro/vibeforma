@@ -432,20 +432,30 @@ def test_two_models_one_api(tmp_path, monkeypatch):
             assert status == 400, (query, payload)
             assert _json(payload)["code"] == code
 
+        # A pinned address names its engine; the model is still the settings'
+        # own, so a model in the path answers the named 400.
         status, payload = _post(httpd, "/whisper/v1/audio/transcriptions",
                                 body=file_body, content_type=file_type)
-        assert status == 410, payload
-        retired = _json(payload)
-        assert retired["code"] == "api_retired"
-        assert retired["address"] == "/v1"
+        assert status == 200, payload
+        assert _json(payload)["text"] == "whisper"
         status, payload = _post(
             httpd, "/whisper/large-v3/v1/audio/transcriptions",
             body=file_body, content_type=file_type)
         assert status == 400, payload
         assert _json(payload)["code"] == "model_not_selectable"
+        # GigaAM has no checkpoint left: the pinned path names it, and never
+        # answers with Whisper in its place.
+        status, payload = _post(httpd, "/gigaam/v1/audio/transcriptions",
+                                body=file_body, content_type=file_type)
+        assert status == 409, payload
+        gone = _json(payload)
+        assert gone["engine"] == "gigaam"
+        assert gone["code"] == "engine_unavailable"
 
+        # The engine came from the settings, never from the request: the pinned
+        # path served the loaded Whisper without reaching the engine slot.
         assert service.acquired == []
-        assert service.asr.calls == []
+        assert service.asr.calls == ["file"]
         assert queue.submitted is None
     finally:
         httpd.shutdown()

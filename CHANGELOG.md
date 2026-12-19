@@ -1,3 +1,39 @@
+## 0.6.0 — 2026-12-19
+
+### Added
+- **Pinned HTTP API channels (`/whisper/v1` and `/gigaam/v1`).** Alongside the
+  shared `/v1` endpoint (which follows the active engine in Settings), the local
+  listener now publishes `/whisper/v1` and `/gigaam/v1` so external clients can
+  target either engine explicitly without switching the global default.
+- **OpenCode V2 post-ASR rewriting (Hex-compatible).** New `app/opencode_client.py`
+  discovers an already running loopback OpenCode V2 service via
+  `service.json`/`service-*.json` (Basic auth, `pid`/`version` check, never
+  launches the CLI), reads `/api/model` and `/api/model/default`, and rewrites
+  finished dictation via `/api/experimental/generate/text` with route fallback
+  and fail-open safety (`opencode_enabled`, `opencode_model`, `opencode_prompt`,
+  `opencode_timeout_s`, `opencode_state_dir`, `opencode_send_vocabulary`).
+- **External OpenAI-compatible ASR (VoiceStudio preset).** New
+  `app/external_asr.py` replaces the local Whisper engine slot when
+  `external_asr_url` is set (e.g. `http://127.0.0.1:3900` for VoiceStudio),
+  avoiding duplicate Whisper weights on disk and in VRAM. Probes `/engines`
+  (with `/health` and `/v1/models` fallback) and uploads via
+  `POST /v1/audio/transcriptions` (`whisper-1` alias by default).
+- **Installer `--external-asr-url` option.** `install.py` skips downloading
+  local Whisper weights and writes `external_asr_url` directly into
+  `config.json`.
+- **Connection tab UI.** Added **External ASR (VoiceStudio)** (masked Bearer
+  token, preset button, live background probe, and health-gated confirmation
+  dialog to remove local Whisper duplicates without touching GigaAM) and
+  **OpenCode V2 rewrite** controls in Settings (`en.json`/`ru.json`).
+
+### Changed
+- **Responsive settings window.** Added `window_layout.layout_mode()` and
+  wrapped the left navigation rail in a scrollable `_ScrollPane`: short windows
+  (`< 660`) tighten tab spacing and hide the bottom privacy card so all ten
+  sections stay reachable, narrow windows (`< 980`) slim the rail to `164 px`,
+  wide windows cap scrollable form content at `860 px`, and `_fit_to_content()`
+  now includes the Connection tab.
+
 ## 0.5.25 — 2026-12-04
 
 ### Fixed

@@ -154,5 +154,8 @@ def create(cfg: dict[str, Any], log: Any,
     if wanted == GIGAAM:
         import asr_gigaam
         return asr_gigaam.GigaAMEngine(cfg, log), reason
+    if str((cfg or {}).get("external_asr_url") or "").strip():
+        import external_asr
+        return external_asr.ExternalASREngine(cfg, log), reason
     import asr
     return asr.ASR(cfg, log), reason

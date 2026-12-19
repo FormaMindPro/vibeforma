@@ -1,8 +1,8 @@
 """Settings dialog (tkinter Toplevel) — lives on the HUD main thread.
 
-Localized through i18n (en/ru shipped). A sidebar of nine sections
+Localized through i18n (en/ru shipped). A sidebar of ten sections
 (Recording / Hotkeys / Model & language / Dictionary / Snippets / History /
-Statistics / Appearance / System) keeps the window compact no matter how many
+Statistics / Appearance / Connection / System) keeps the window compact no matter how many
 settings land. The model tab switches models through a progress dialog (download ->
 load -> remove old on request). Dictionary, snippets and history are local:
 no cloud, no account.
@@ -11,6 +11,7 @@ import contextlib
 import ctypes
 import gc
 import os
+import shutil
 import threading
 import time
 import tkinter as tk
@@ -19,12 +20,14 @@ from tkinter import filedialog, messagebox, ttk
 import dictionary
 import dictlearn
 import engine_catalog
+import external_asr
 import history
 import i18n
 import model_catalog
 import model_folders
 import model_store
 import onboarding
+import opencode_client
 import snippets
 import snippets_ui
 import stats_ui
@@ -72,15 +75,19 @@ PILL_FACT_FG = "#9CC4F0"
 
 
 def engines_note(port, ids, label):
-    """The recognition note for the settings tab, without Tk.
+    """The pinned channels one line, without Tk.
 
-    The local API has one address; ``ids`` names the engines that
-    can answer now and ``label`` maps an engine id to its human name.
+    Each engine that can answer names its own pinned address; the common
+    ``/v1`` is published beside them and follows the engine chosen in
+    Settings. A missing engine is not promised here: the tab draws its grey
+    "not installed" line instead.
     """
-    names = "; ".join(label(engine_id) for engine_id in ids)
-    if not names:
-        return api_engines.api_base_url(port)
-    return names + " - " + api_engines.api_base_url(port)
+    entries = [
+        f"{label(engine_id)} - {connect.channel_endpoint(port, engine_id)}"
+        for engine_id in ids]
+    if not entries:
+        return connect.api_endpoint(port)
+    return "; ".join(entries)
 
 
 def history_row(record):
@@ -354,17 +361,19 @@ class Hint:
 
 
 class _ScrollPane:
-    """A tab body that scrolls instead of clipping when the window is short."""
+    """A tab body (or sidebar) that scrolls instead of clipping when short."""
 
-    def __init__(self, parent, px):
+    def __init__(self, parent, px, bg=BG, max_w=0):
         self.px = px
+        self._bg = bg
+        self._max_w = max_w
         self._bar_shown = False
-        self.host = tk.Frame(parent, bg=BG)
-        self.canvas = tk.Canvas(self.host, bg=BG, highlightthickness=0, bd=0)
+        self.host = tk.Frame(parent, bg=bg)
+        self.canvas = tk.Canvas(self.host, bg=bg, highlightthickness=0, bd=0)
         self.bar = ttk.Scrollbar(self.host, orient="vertical",
                                  style="Vibe.Vertical.TScrollbar",
                                  command=self.canvas.yview)
-        self.inner = tk.Frame(self.canvas, bg=BG)
+        self.inner = tk.Frame(self.canvas, bg=bg)
         self._item = self.canvas.create_window((0, 0), window=self.inner,
                                                anchor="nw")
         self.canvas.configure(yscrollcommand=self.bar.set)
@@ -379,7 +388,11 @@ class _ScrollPane:
         self._sync_bar()
 
     def _wide(self, event):
-        self.canvas.itemconfigure(self._item, width=event.width)
+        target_w = event.width
+        if self._max_w > 0:
+            cap = self.px(self._max_w)
+            target_w = min(target_w, cap)
+        self.canvas.itemconfigure(self._item, width=max(1, target_w))
         self._sync_bar()
 
     def _sync_bar(self):
@@ -400,6 +413,8 @@ class _ScrollPane:
     def _wheel(self, event):
         # the list boxes and text fields keep their own wheel behaviour
         if isinstance(event.widget, (tk.Listbox, tk.Text)):
+            return
+        if self.inner.winfo_reqheight() <= self.canvas.winfo_height() + 1:
             return
         self.canvas.yview_scroll(int(-event.delta / 120), "units")
 
@@ -502,6 +517,7 @@ class SettingsWindow:
             frames["stats"], self.tr, self._px,
             getattr(self.svc, "stats", None))
         self._build_look_tab(frames["look"])
+        self._build_connect_tab(frames["connect"])
         self._build_system_tab(frames["system"])
         self._build_footer()
         self._fit_to_content(frames)
@@ -511,6 +527,11 @@ class SettingsWindow:
         self.win.bind("<Control-F>", lambda _e: self._focus_search())
         self.win.bind("<Control-s>", lambda _e: self._save())
         self.win.bind("<Escape>", lambda _e: self.win.destroy())
+        self.win.bind("<Configure>", self._on_win_resize, add="+")
+        self._apply_responsive_layout(
+            self.win.winfo_width() or self._px(window_layout.MIN_W),
+            self.win.winfo_height() or self._px(window_layout.PREFERRED_H),
+            force=True)
         with contextlib.suppress(Exception):
             winfx.brand_icon(self.win)
             winfx.show_in_taskbar(self.win)
@@ -652,20 +673,27 @@ class SettingsWindow:
     def _create_panes(self):
         main = self._main = tk.Frame(self.win, bg=BG)
         main.pack(fill="both", expand=True)
-        rail = tk.Frame(main, bg=SIDE_BG, width=self._px(214))
+        rail = self._rail = tk.Frame(
+            main, bg=SIDE_BG, width=self._px(window_layout.SIDEBAR_WIDE_W))
         rail.pack(side="left", fill="y")
         rail.pack_propagate(False)
-        nav = tk.Frame(rail, bg=SIDE_BG)
-        nav.pack(fill="x", pady=(self._px(12), 0))
+        self._layout_mode = None
+        self._local_card_widget = None
+        self._local_card_note = None
+        self._local_card_widget = self._local_card(rail)
+        nav_pane = self._nav_pane = _ScrollPane(rail, self._px, bg=SIDE_BG)
+        nav_pane.host.pack(side="top", fill="both", expand=True)
+        nav = nav_pane.inner
+        tk.Frame(nav, bg=SIDE_BG, height=self._px(8)).pack(fill="x")
         for key, title_key in (
                 ("record", "tabs.record"), ("keys", "tabs.keys"),
                 ("model", "tabs.model"),
                 ("dictionary", "tabs.dictionary"),
                 ("snippets", "tabs.snippets"), ("history", "tabs.history"),
                 ("stats", "tabs.stats"),
-                ("look", "tabs.look"), ("system", "tabs.system")):
+                ("look", "tabs.look"), ("connect", "tabs.connect"),
+                ("system", "tabs.system")):
             self._nav_item(nav, key, self.tr(title_key))
-        self._local_card(rail)
         tk.Frame(main, bg=LINE, width=self._px(1)).pack(side="left", fill="y")
         content = tk.Frame(main, bg=BG)
         content.pack(side="left", fill="both", expand=True)
@@ -675,13 +703,14 @@ class SettingsWindow:
                 ("record", None), ("keys", None), ("model", None),
                 ("dictionary", None), ("snippets", None),
                 ("history", None), ("stats", None),
-                ("look", None), ("system", None)):
+                ("look", None), ("connect", None), ("system", None)):
             if key in ("history", "stats"):
                 # The history and stats tables fill the pane; the page
                 # itself must not scroll.
                 pane = _FillPane(content, self._px)
             else:
-                pane = _ScrollPane(content, self._px)
+                pane = _ScrollPane(
+                    content, self._px, max_w=window_layout.CONTENT_MAX_W)
                 pane.inner.columnconfigure(0, weight=1)
             self._scrolls[key] = pane
             frames[key] = pane.inner
@@ -712,11 +741,52 @@ class SettingsWindow:
                  font=("Segoe UI", 9, "bold"), fg=FG, bg=FIELD_BG,
                  anchor="w").pack(fill="x", padx=self._px(10),
                                   pady=(self._px(8), 0))
-        tk.Label(card, text=self.tr("settings.local_note"),
-                 font=("Segoe UI", 8), fg=DIM, bg=FIELD_BG, anchor="w",
-                 justify="left", wraplength=self._px(168)).pack(
-                     fill="x", padx=self._px(10),
-                     pady=(self._px(2), self._px(8)))
+        note = tk.Label(card, text=self.tr("settings.local_note"),
+                        font=("Segoe UI", 8), fg=DIM, bg=FIELD_BG, anchor="w",
+                        justify="left", wraplength=self._px(168))
+        note.pack(fill="x", padx=self._px(10), pady=(self._px(2), self._px(8)))
+        self._local_card_note = note
+        return card
+
+    def _on_win_resize(self, event=None):
+        if event is not None and event.widget is not self.win:
+            return
+        with contextlib.suppress(tk.TclError):
+            self._apply_responsive_layout(event.width, event.height)
+
+    def _apply_responsive_layout(self, width, height, force=False):
+        if not hasattr(self, "_rail"):
+            return
+        scale = winfx.dpi_factor(self.win)
+        compact_w, compact_h, sidebar_w = window_layout.layout_mode(
+            width, height, scale)
+        mode = (compact_w, compact_h, sidebar_w)
+        if not force and mode == self._layout_mode:
+            if hasattr(self, "_nav_pane"):
+                self._nav_pane._sync_bar()
+            return
+        self._layout_mode = mode
+        with contextlib.suppress(tk.TclError):
+            self._rail.configure(width=sidebar_w)
+            nav_pady = self._px(5 if compact_h else 9)
+            nav_padx = self._px(10 if compact_w else 14)
+            for _item, _bar, label in self._nav.values():
+                label.configure(padx=nav_padx, pady=nav_pady)
+            card = getattr(self, "_local_card_widget", None)
+            if card is not None:
+                if compact_h:
+                    card.pack_forget()
+                else:
+                    card.pack(side="bottom", fill="x",
+                              padx=self._px(10 if compact_w else 12),
+                              pady=self._px(10 if compact_w else 12),
+                              before=self._nav_pane.host)
+            note = getattr(self, "_local_card_note", None)
+            if note is not None:
+                note.configure(wraplength=max(self._px(100), sidebar_w - self._px(44)))
+            if hasattr(self, "_nav_pane"):
+                self._nav_pane._grow()
+                self._nav_pane._sync_bar()
 
     def _nav_hover(self, key, inside):
         if key == self._shown:
@@ -854,7 +924,7 @@ class SettingsWindow:
         if not hasattr(self, "_ai_off_note"):
             return
         api_port = self._ai_actual_port()
-        api_url = connect.endpoint(api_port)
+        api_url = connect.api_endpoint(api_port)
         self._ai_http_note.configure(
             text=self.tr("settings.note_http_api", port=api_port))
         self._ai_endpoint_note.configure(
@@ -2566,6 +2636,305 @@ class SettingsWindow:
         self._bind(f, self.v_hud, self.tr("settings.show_panel"))
 
 
+    def _build_connect_tab(self, f):
+        """The one listening API and the three addresses a client may call.
+
+        The block moved here from System, it is not copied: the switch, the
+        key and the MCP command live beside the addresses they belong to. Each
+        engine that can answer shows its pinned address with a copy button; a
+        missing engine is a grey line, never a promise.
+        """
+        c = self.cfg
+        self._pane_heading(f, "tabs.connect", "settings.sub_connect")
+        self._head(f, self.tr("settings.g_voice_forms"))
+        self.v_http = tk.BooleanVar(value=bool(c.get("http_api", False)))
+        self._bind(f, self.v_http, self.tr("settings.http_api"))
+        api_port = self._ai_actual_port()
+        self._ai_http_note = self._note(
+            f, self.tr("settings.note_http_api", port=api_port))
+        self._head(f, self.tr("settings.g_ai"))
+        self._ai_endpoint_note = self._note(
+            f, self.tr("settings.note_ai_endpoint",
+                       endpoint=connect.api_endpoint(api_port)))
+        self._note(f, self.tr(
+            "settings.note_connect_engine",
+            engine=self.tr("engine." + api_engines.active_engine(c))))
+        self._ai_engines_note = self._note(
+            f, self.tr("settings.note_ai_engines",
+                       engines=self._ai_engines_text(api_port)))
+        available = api_engines.available(c)
+        for engine_id in (api_engines.WHISPER, api_engines.GIGAAM):
+            label = self.tr("engine." + engine_id)
+            if engine_id not in available:
+                self._note(f, self.tr("settings.channel_missing",
+                                      engine=label))
+                continue
+            button = tk.Button(
+                f, text=self.tr("settings.copy_channel", engine=label),
+                command=lambda e=engine_id: self._copy_api(
+                    connect.channel_endpoint(self._ai_actual_port(), e)),
+                width=30, bg="#22262E", fg=FG, relief="flat",
+                activebackground="#2A2F38", cursor="hand2")
+            self._full(f, button)
+        mcp_cmd = connect.mcp_command(INSTALL_DIR)
+        self._note(f, self.tr("settings.note_ai_mcp", command=mcp_cmd))
+        # Both condition notes are always built so Save can show or hide them
+        # in place: the token is minted by apply_settings and the API switch
+        # can flip here, and a grid row empty of widgets takes no space.
+        self._ai_off_note = self._note(f, self.tr("settings.ai_off"))
+        self._ai_no_key_note = self._note(f, self.tr("settings.ai_no_key"))
+        if bool(c.get("http_api", False)):
+            self._ai_off_note.grid_remove()
+        if str(c.get("http_token") or "").strip():
+            self._ai_no_key_note.grid_remove()
+        self.ai_status = tk.Label(f, text="", font=("Segoe UI", 9),
+                                  fg="#9FE0A8", bg=BG, anchor="w")
+        self._full(f, self.ai_status)
+        for text_key, action in (
+            ("settings.copy_endpoint",
+             lambda: self._copy_api(
+                 connect.api_endpoint(self._ai_actual_port()))),
+            ("settings.copy_token",
+             lambda: self._copy_api(str(self.cfg.get("http_token") or ""))),
+        ):
+            button = tk.Button(f, text=self.tr(text_key), command=action,
+                               width=24, bg="#22262E", fg=FG, relief="flat",
+                               activebackground="#2A2F38", cursor="hand2")
+            self._full(f, button)
+        self._ai_copy_button = tk.Button(
+            f, text=self.tr("settings.copy_ai"),
+            command=lambda: self._copy_api(self._ai_instruction()),
+            width=28, bg=ACCENT, fg="white", relief="flat",
+            activebackground="#1B6EC2", activeforeground="white",
+            font=("Segoe UI", 10, "bold"), cursor="hand2")
+        self._full(f, self._ai_copy_button)
+
+        # -- External ASR (VoiceStudio / OpenAI-compatible) ------------------
+        self._head(f, self.tr("settings.g_external_asr"))
+        self._note(f, self.tr("settings.note_external_asr"))
+        self.v_ext_asr_url = tk.StringVar(
+            value=str(c.get("external_asr_url") or ""))
+        self.v_ext_asr_token = tk.StringVar(
+            value=str(c.get("external_asr_token") or ""))
+        self.v_ext_asr_model = tk.StringVar(
+            value=str(c.get("external_asr_model") or ""))
+        def make_entry(var, width=36, show=""):
+            opts = {"textvariable": var, "width": width, "bg": FIELD_BG,
+                    "fg": FG, "insertbackground": FG, "relief": "flat"}
+            if show:
+                opts["show"] = show
+            return tk.Entry(f, **opts)
+
+        self._row(f, self.tr("settings.external_asr_url"),
+                  make_entry(self.v_ext_asr_url))
+        self._row(f, self.tr("settings.external_asr_token"),
+                  make_entry(self.v_ext_asr_token, show="*"))
+        self._row(f, self.tr("settings.external_asr_model"),
+                  make_entry(self.v_ext_asr_model))
+        ext_btns = tk.Frame(f, bg=BG)
+        tk.Button(
+            ext_btns, text=self.tr("settings.use_voicestudio"),
+            command=self._use_voicestudio_preset, bg="#22262E", fg=FG,
+            relief="flat", activebackground="#2A2F38", cursor="hand2"
+        ).pack(side="left", padx=(0, 6))
+        tk.Button(
+            ext_btns, text=self.tr("settings.check_external_asr"),
+            command=self._check_external_asr, bg="#22262E", fg=FG,
+            relief="flat", activebackground="#2A2F38", cursor="hand2"
+        ).pack(side="left", padx=(0, 6))
+        tk.Button(
+            ext_btns, text=self.tr("settings.remove_whisper_dup"),
+            command=self._remove_local_whisper_duplicate, bg="#22262E", fg=FG,
+            relief="flat", activebackground="#2A2F38", cursor="hand2"
+        ).pack(side="left")
+        self._full(f, ext_btns)
+        self.ext_asr_status = tk.Label(
+            f, text="", font=("Segoe UI", 9), fg=DIM, bg=BG,
+            anchor="w", justify="left", wraplength=self._px(540))
+        self._full(f, self.ext_asr_status)
+
+        # -- OpenCode V2 rewrite (Hex-compatible) ----------------------------
+        self._head(f, self.tr("settings.g_opencode"))
+        self._note(f, self.tr("settings.note_opencode"))
+        self.v_opencode_enabled = tk.BooleanVar(
+            value=bool(c.get("opencode_enabled", False)))
+        self._bind(f, self.v_opencode_enabled,
+                   self.tr("settings.opencode_enabled"))
+        self.v_opencode_model = tk.StringVar(
+            value=str(c.get("opencode_model") or ""))
+        self.v_opencode_timeout = tk.IntVar(
+            value=int(c.get("opencode_timeout_s", 8) or 8))
+        self.v_opencode_vocab = tk.BooleanVar(
+            value=bool(c.get("opencode_send_vocabulary", True)))
+        self.v_opencode_prompt = tk.StringVar(
+            value=str(c.get("opencode_prompt") or ""))
+        self._row(f, self.tr("settings.opencode_model"),
+                  make_entry(self.v_opencode_model))
+        self._row(f, self.tr("settings.opencode_timeout"),
+                  tk.Spinbox(f, from_=1, to=30,
+                             textvariable=self.v_opencode_timeout,
+                             width=6, bg=FIELD_BG, fg=FG,
+                             buttonbackground=FIELD_BG, relief="flat",
+                             insertbackground=FG))
+        self._bind(f, self.v_opencode_vocab,
+                   self.tr("settings.opencode_vocab"))
+        self._row(f, self.tr("settings.opencode_prompt"),
+                  make_entry(self.v_opencode_prompt))
+        oc_check = tk.Button(
+            f, text=self.tr("settings.check_opencode"),
+            command=self._check_opencode, width=24, bg="#22262E", fg=FG,
+            relief="flat", activebackground="#2A2F38", cursor="hand2")
+        self._full(f, oc_check)
+        self.opencode_status = tk.Label(
+            f, text="", font=("Segoe UI", 9), fg=DIM, bg=BG,
+            anchor="w", justify="left", wraplength=self._px(540))
+        self._full(f, self.opencode_status)
+
+    def _use_voicestudio_preset(self):
+        self.v_ext_asr_url.set(external_asr.DEFAULT_VOICESTUDIO_URL)
+        self.ext_asr_status.configure(text="", fg=DIM)
+
+    def _set_ext_asr_status(self, text, color="#9FE0A8"):
+        with contextlib.suppress(tk.TclError):
+            if self.win.winfo_exists():
+                self.ext_asr_status.configure(text=text, fg=color)
+
+    def _set_opencode_status(self, text, color="#9FE0A8"):
+        with contextlib.suppress(tk.TclError):
+            if self.win.winfo_exists():
+                self.opencode_status.configure(text=text, fg=color)
+
+    def _format_ext_asr_status(self, status):
+        if not status.ok:
+            return (self.tr("settings.external_asr_fail",
+                            error=status.error or "error"), "#F2A6A6")
+        if status.kind == "voicestudio":
+            return (self.tr("settings.external_asr_ok_vs",
+                            version=status.version or "?",
+                            engine=status.active_engine or "default",
+                            model=status.active_model or "whisper-1"),
+                    "#9FE0A8")
+        return (self.tr("settings.external_asr_ok_openai",
+                        model=status.active_model or "whisper-1"),
+                "#9FE0A8")
+
+    def _check_external_asr(self):
+        url = self.v_ext_asr_url.get().strip()
+        if not url:
+            self._set_ext_asr_status(
+                self.tr("settings.external_asr_empty"), DIM)
+            return
+        token = self.v_ext_asr_token.get()
+        self._set_ext_asr_status(self.tr("settings.checking"), DIM)
+
+        def worker():
+            status = external_asr.probe_server(url, token=token)
+            text, color = self._format_ext_asr_status(status)
+            with contextlib.suppress(tk.TclError):
+                self.win.after(0, lambda: self._set_ext_asr_status(text, color))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _local_whisper_folders(self):
+        """Return (name, path, size_bytes) for local Whisper folders only."""
+        found = []
+        if not os.path.isdir(MODELS_DIR):
+            return found
+        known = set(MODELS)
+        for name in sorted(os.listdir(MODELS_DIR)):
+            if name.lower() == engine_catalog.GIGAAM:
+                continue
+            path = os.path.join(MODELS_DIR, name)
+            if not os.path.isdir(path):
+                continue
+            if name not in known and not os.path.isfile(
+                    os.path.join(path, "model.bin")):
+                continue
+            size = 0
+            for root, _, files in os.walk(path):
+                for fname in files:
+                    with contextlib.suppress(OSError):
+                        size += os.path.getsize(os.path.join(root, fname))
+            found.append((name, path, size))
+        return found
+
+    def _remove_local_whisper_duplicate(self):
+        url = self.v_ext_asr_url.get().strip()
+        if not url:
+            self._set_ext_asr_status(
+                self.tr("settings.external_asr_empty"), DIM)
+            return
+        token = self.v_ext_asr_token.get()
+        self._set_ext_asr_status(self.tr("settings.checking"), DIM)
+
+        def finish(status):
+            if not status.ok:
+                text, color = self._format_ext_asr_status(status)
+                self._set_ext_asr_status(text, color)
+                return
+            folders = self._local_whisper_folders()
+            if not folders:
+                self._set_ext_asr_status(
+                    self.tr("settings.remove_whisper_none"), DIM)
+                return
+            total_mb = max(1, round(sum(sz for _, _, sz in folders) / (1024 * 1024)))
+            names = ", ".join(name for name, _, _ in folders)
+            model_label = status.active_model or status.active_engine or "external"
+            ok = messagebox.askyesno(
+                self.tr("settings.remove_whisper_confirm_title"),
+                self.tr("settings.remove_whisper_confirm",
+                        model=model_label, folders=names, mb=total_mb),
+                parent=self.win,
+            )
+            if not ok:
+                self._set_ext_asr_status("", DIM)
+                return
+            try:
+                for _, path, _ in folders:
+                    shutil.rmtree(path)
+            except OSError as exc:
+                self._set_ext_asr_status(
+                    self.tr("settings.remove_whisper_fail", error=str(exc)),
+                    "#F2A6A6")
+                return
+            self._set_ext_asr_status(
+                self.tr("settings.remove_whisper_done",
+                        mb=total_mb, folders=names), "#9FE0A8")
+            with contextlib.suppress(Exception):
+                self._refresh_language_models()
+
+        def worker():
+            status = external_asr.probe_server(url, token=token)
+            with contextlib.suppress(tk.TclError):
+                self.win.after(0, lambda: finish(status))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _check_opencode(self):
+        self._set_opencode_status(self.tr("settings.checking"), DIM)
+        state_dir = str(self.cfg.get("opencode_state_dir") or "")
+
+        def worker():
+            svc = opencode_client.discover_service(state_dir=state_dir)
+            if svc is None:
+                text = self.tr("settings.opencode_not_running")
+                color = "#F2A6A6"
+            else:
+                try:
+                    default = opencode_client.default_model(svc)
+                    model_id = default.id if default is not None else "default"
+                except opencode_client.OpenCodeError:
+                    model_id = "?"
+                text = self.tr("settings.opencode_ok",
+                               version=svc.version or "?",
+                               model=model_id)
+                color = "#9FE0A8"
+            with contextlib.suppress(tk.TclError):
+                self.win.after(0, lambda: self._set_opencode_status(text, color))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+
     def _build_system_tab(self, f):
         c = self.cfg
         self._pane_heading(f, "tabs.system", "settings.sub_system")
@@ -2599,50 +2968,6 @@ class SettingsWindow:
                              bg="#22262E", fg=FG, relief="flat",
                              activebackground="#2A2F38", cursor="hand2")
         self._full(f, btn_diag)
-        self._head(f, self.tr("settings.g_voice_forms"))
-        self.v_http = tk.BooleanVar(value=bool(c.get("http_api", False)))
-        self._bind(f, self.v_http, self.tr("settings.http_api"))
-        api_port = self._ai_actual_port()
-        self._ai_http_note = self._note(
-            f, self.tr("settings.note_http_api", port=api_port))
-        self._head(f, self.tr("settings.g_ai"))
-        self._ai_endpoint_note = self._note(
-            f, self.tr("settings.note_ai_endpoint",
-                       endpoint=connect.endpoint(api_port)))
-        self._ai_engines_note = self._note(
-            f, self.tr("settings.note_ai_engines",
-                       engines=self._ai_engines_text(api_port)))
-        mcp_cmd = connect.mcp_command(INSTALL_DIR)
-        self._note(f, self.tr("settings.note_ai_mcp", command=mcp_cmd))
-        # Both condition notes are always built so Save can show or hide them
-        # in place: the token is minted by apply_settings and the API switch
-        # can flip here, and a grid row empty of widgets takes no space.
-        self._ai_off_note = self._note(f, self.tr("settings.ai_off"))
-        self._ai_no_key_note = self._note(f, self.tr("settings.ai_no_key"))
-        if bool(c.get("http_api", False)):
-            self._ai_off_note.grid_remove()
-        if str(c.get("http_token") or "").strip():
-            self._ai_no_key_note.grid_remove()
-        self.ai_status = tk.Label(f, text="", font=("Segoe UI", 9),
-                                  fg="#9FE0A8", bg=BG, anchor="w")
-        self._full(f, self.ai_status)
-        for text_key, action in (
-            ("settings.copy_endpoint",
-             lambda: self._copy_api(connect.endpoint(self._ai_actual_port()))),
-            ("settings.copy_token",
-             lambda: self._copy_api(str(self.cfg.get("http_token") or ""))),
-        ):
-            button = tk.Button(f, text=self.tr(text_key), command=action,
-                               width=24, bg="#22262E", fg=FG, relief="flat",
-                               activebackground="#2A2F38", cursor="hand2")
-            self._full(f, button)
-        self._ai_copy_button = tk.Button(
-            f, text=self.tr("settings.copy_ai"),
-            command=lambda: self._copy_api(self._ai_instruction()),
-            width=28, bg=ACCENT, fg="white", relief="flat",
-            activebackground="#1B6EC2", activeforeground="white",
-            font=("Segoe UI", 10, "bold"), cursor="hand2")
-        self._full(f, self._ai_copy_button)
         self._head(f, self.tr("settings.g_hook"))
         self.v_hook = tk.StringVar(value=str(c.get("hook_command", "")))
         self._row(f, self.tr("settings.hook_command"),
@@ -2707,7 +3032,7 @@ class SettingsWindow:
         self.win.update_idletasks()
         values = tuple(frames[key] for key in
                        ("record", "keys", "model", "dictionary", "snippets",
-                        "history", "stats", "look", "system"))
+                        "history", "stats", "look", "connect", "system"))
         w = max(self._px(1060),
                 self._px(214 + 1) + max(f.winfo_reqwidth() for f in values)
                 + self._px(72))
@@ -2810,6 +3135,14 @@ class SettingsWindow:
         self.v_device.set(self._device_default)
         self.v_autostart.set(d["autostart"])
         self.v_http.set(d["http_api"])
+        self.v_ext_asr_url.set(d["external_asr_url"])
+        self.v_ext_asr_token.set(d["external_asr_token"])
+        self.v_ext_asr_model.set(d["external_asr_model"])
+        self.v_opencode_enabled.set(d["opencode_enabled"])
+        self.v_opencode_model.set(d["opencode_model"])
+        self.v_opencode_timeout.set(d["opencode_timeout_s"])
+        self.v_opencode_vocab.set(d["opencode_send_vocabulary"])
+        self.v_opencode_prompt.set(d["opencode_prompt"])
         self.v_upd.set(d["update_check"])
         self.v_upd_auto.set(d["auto_update"] == "auto")
         self.v_upd_h.set(d["update_interval_h"])
@@ -3660,6 +3993,20 @@ class SettingsWindow:
             self.v_device.get(), self.v_device.get()).strip()
         c["autostart"] = bool(self.v_autostart.get())
         c["http_api"] = bool(self.v_http.get())
+        if hasattr(self, "v_ext_asr_url"):
+            c["external_asr_url"] = self.v_ext_asr_url.get().strip()
+            c["external_asr_token"] = self.v_ext_asr_token.get()
+            c["external_asr_model"] = self.v_ext_asr_model.get().strip()
+        if hasattr(self, "v_opencode_enabled"):
+            c["opencode_enabled"] = bool(self.v_opencode_enabled.get())
+            c["opencode_model"] = self.v_opencode_model.get().strip()
+            try:
+                oc_timeout = int(self.v_opencode_timeout.get())
+            except (tk.TclError, ValueError):
+                oc_timeout = int(DEFAULTS["opencode_timeout_s"])
+            c["opencode_timeout_s"] = max(1, min(30, oc_timeout))
+            c["opencode_send_vocabulary"] = bool(self.v_opencode_vocab.get())
+            c["opencode_prompt"] = self.v_opencode_prompt.get().strip()
         c["hook_command"] = self.v_hook.get().strip()
         c["hook_timeout_s"] = int(self.v_hook_timeout.get())
         c["update_check"] = bool(self.v_upd.get())

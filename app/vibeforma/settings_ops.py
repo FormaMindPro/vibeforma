@@ -449,11 +449,12 @@ class SettingsOps(ServiceHost):
         """One dictation-engine switch: probe, load, save; a failure keeps Whisper.
 
         The switch touches dictation only: the file queue takes its Whisper per
-        job from the same slot, the HTTP API chooses per request, and a refused
-        or failed load leaves the config value exactly where it was - the
-        reason lands in the notification. Both branches go through the engine
-        slot: a model the API already loaded is reused, never
-        doubled, and a replaced one leaves memory and every holder's name.
+        job from the same slot, the pinned HTTP channels keep their own engine
+        and follow this setting for the model, and a refused or failed load
+        leaves the config value exactly where it was - the reason lands in the
+        notification. Both branches go through the engine slot: a model the
+        API already loaded is reused, never doubled, and a replaced one leaves
+        memory and every holder's name.
         """
         ok, reason = engine_catalog.probe(name)
         if (ok and name == engine_catalog.WHISPER

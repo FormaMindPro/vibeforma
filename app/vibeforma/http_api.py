@@ -4,6 +4,9 @@ The dictation endpoint keeps its old contract: audio/wav, 10 MB, one request
 per second, idle only. The file mode adds the OpenAI-compatible
 ``/v1/audio/transcriptions`` for short files and the job API (``/jobs``) for
 long ones, plus ``/capabilities`` for a harness that finds no location file.
+One listener publishes three entry points: the common ``/v1``, which follows
+``cfg.engine``, and the pinned ``/whisper/v1`` and ``/gigaam/v1``, which pin
+the engine and keep the model the settings hold for it.
 """
 from __future__ import annotations
 
@@ -64,32 +67,45 @@ def _query_text(query: dict[str, list[str]], key: str,
     return str(values[0] if values else default).strip()
 
 
-def _legacy_refusal(path: str, cfg: dict[str, Any],
-                    ) -> api_engines.EngineRefusal | None:
-    """The named refusal for an address the one API retired.
+def _pinned_route(path: str) -> tuple[str, str] | None:
+    """The engine a pinned address pins and the route below it.
 
-    ``/whisper/v1`` and ``/gigaam/v1`` (and their roots) are the old channels:
-    ``api_retired`` names the one address ``/v1``. ``/whisper/<model>/v1`` and
-    ``/gigaam/<model>/v1`` named a checkpoint per connection: the answer is
-    ``model_not_selectable``. Anything else under those roots was never a
-    route and stays today's 404.
+    ``/whisper/v1`` and ``/gigaam/v1`` are the pinned entry points: the engine
+    is the path's own and the model stays the settings'. The rest of the route
+    is returned with a leading slash, so one handler set serves both the
+    common and the pinned addresses. A path under an engine root that is not
+    a pinned ``v1`` entry (``/whisper/large-v3/v1``, ``/whisper/transcribe``)
+    is not a route here and keeps today's 404.
     """
     parts = [p for p in str(path or "").split("/") if p]
-    if not parts:
+    if len(parts) < 2:
         return None
     engine = parts[0].strip().lower()
     if engine not in (api_engines.WHISPER, api_engines.GIGAAM):
         return None
-    rest = parts[1:]
-    if not rest:
+    if parts[1].strip().lower() != "v1":
         return None
-    if rest[0].strip().lower() == "v1":
-        return api_engines.api_retired(cfg)
-    if len(rest) == 1 and rest[0].strip().lower() == "transcribe":
-        return api_engines.api_retired(cfg)
-    if len(rest) >= 2 and rest[1].strip().lower() == "v1":
-        return api_engines.model_not_selectable(cfg)
-    return None
+    rest = "/" + "/".join(parts[2:]) if len(parts) > 2 else "/"
+    return engine, rest
+
+
+def _per_model_refusal(path: str, cfg: dict[str, Any],
+                       ) -> api_engines.EngineRefusal | None:
+    """``/whisper/<model>/v1`` and ``/gigaam/<model>/v1`` name a model.
+
+    The model is a setting: the answer is ``model_not_selectable``, whether
+    the address asks for a transcription or a job. Anything else under those
+    roots was never a route and stays the plain 404.
+    """
+    parts = [p for p in str(path or "").split("/") if p]
+    if len(parts) < 3:
+        return None
+    engine = parts[0].strip().lower()
+    if engine not in (api_engines.WHISPER, api_engines.GIGAAM):
+        return None
+    if parts[2].strip().lower() != "v1":
+        return None
+    return api_engines.model_not_selectable(cfg)
 
 
 def _gigaam_language(value: object) -> str:
@@ -321,8 +337,9 @@ def publish_location(log: Any = None, *, port: int | None = None,
     protected by its own DACL, and the HTTP token stays in config.json.
     ``port`` is the port the listener actually bound (a busy preferred port
     falls back to a free one), and ``api`` is ``on``, ``off`` or ``error``.
-    With the API on it names the one entry point: ``base_url``,
-    the active engine and model, and ``engines[]`` as a reference.
+    With the API on it names the three entry points: the common ``base_url``
+    that follows ``cfg.engine``, the active engine and model, and ``engines[]``
+    as a reference with each engine's own pinned address.
     ``pipe`` and ``file_mode: true`` appear only once the channel is actually
     listening; before that the file says ``file_mode: false`` and names no
     pipe, so a harness never calls a channel that does not exist yet.
@@ -372,7 +389,8 @@ def publish_location(log: Any = None, *, port: int | None = None,
         if port is not None:
             payload["base_url"] = api_engines.api_base_url(int(port))
         payload["engines"] = [
-            api_engines.engine_entry(cfg, engine_id)
+            api_engines.engine_entry(cfg, engine_id,
+                                     None if port is None else int(port))
             for engine_id in api_engines.available(cfg)
         ]
     canonical = Path(target)
@@ -768,7 +786,7 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
             return path
 
         def _engines_payload(self) -> dict[str, Any]:
-            """The one entry point, the active pair and the engine reference."""
+            """Three entry points, the active pair and the engine reference."""
             port = int(cast(tuple[str, int],
                             self.server.server_address)[1])
             engine, model = api_engines.active_pair(cfg)
@@ -776,7 +794,7 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                 "base_url": api_engines.api_base_url(port),
                 "active_engine": engine,
                 "active_model": model,
-                "engines": [api_engines.engine_entry(cfg, engine_id)
+                "engines": [api_engines.engine_entry(cfg, engine_id, port)
                             for engine_id in api_engines.available(cfg)],
             }
 
@@ -788,6 +806,17 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
             parsed = urllib.parse.urlsplit(self.path)
             route = parsed.path
             query = urllib.parse.parse_qs(parsed.query)
+            # A pinned address serves the job status and result of its own
+            # engine; the job record itself names the engine, so it is the
+            # same object the common /jobs path returns.
+            pinned = _pinned_route(route)
+            if pinned is not None:
+                _engine_id, route = pinned
+                if not route.startswith("/jobs/"):
+                    self._reject(404)
+                    return
+                self._get_job(route, query)
+                return
             if route == "/health":
                 if not self._authorized():
                     self._reject(401, "missing or wrong token")
@@ -919,12 +948,25 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
             if not self._authorized():
                 self._reject(401, "missing or wrong token")
                 return
-            # The per-engine channels are retired: the named
-            # refusal comes before any body is read, decoded or queued.
-            legacy = _legacy_refusal(parsed.path, cfg)
-            if legacy is not None:
+            # A pinned address names its engine: the model still comes from
+            # the settings. It serves the transcription and the job queue of
+            # that engine; ``/transcribe`` stays on the common entry alone, and
+            # a per-model address keeps its named refusal before any body is
+            # read, decoded or queued.
+            pinned = _pinned_route(parsed.path)
+            if pinned is not None:
+                engine_id, route = pinned
+                if route == "/audio/transcriptions":
+                    self._openai(engine_id)
+                elif route == "/jobs":
+                    self._create_job(engine_id)
+                else:
+                    self._reject(404)
+                return
+            per_model = _per_model_refusal(parsed.path, cfg)
+            if per_model is not None:
                 self._drain_body()
-                self._json(legacy.status, legacy.payload())
+                self._json(per_model.status, per_model.payload())
                 return
             if parsed.path == "/jobs":
                 self._create_job()
@@ -1030,7 +1072,7 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                 if claimed:
                     set_state(STATE_IDLE)
 
-        def _openai(self) -> None:
+        def _openai(self, engine_id: str = "") -> None:
             if not self._authorized():
                 self._reject(401, "missing or wrong token")
                 return
@@ -1060,11 +1102,13 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                     self._json(400, api_engines.model_not_selectable(
                         cfg).payload())
                     return
-                wanted = api_engines.active_engine(cfg)
+                # A pinned address pins the engine; the common /v1 follows the
+                # setting. The model is the settings' own either way.
+                wanted = api_engines.pair_for(cfg, engine_id)[0]
                 try:
-                    # The active engine answers or names its state; there is
-                    # no second engine to fall back to.
-                    registry.check()
+                    # This engine answers or names its state; there is no
+                    # second engine to fall back to.
+                    registry.check(wanted)
                 except api_engines.EngineRefusal as e:
                     self._json(e.status, e.payload())
                     return
@@ -1152,7 +1196,11 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                                      "error": "dictation in progress"})
                     return
                 try:
-                    engine = registry.get()
+                    # A pinned engine never loads on this thread: an engine
+                    # that is not in memory yet answers 503 engine_loading and
+                    # the retry serves it, so dictation is never held.
+                    engine = (registry.get_pinned(wanted) if engine_id
+                              else registry.get())
                 except api_engines.EngineRefusal as e:
                     self._json(e.status, e.payload())
                     return
@@ -1198,7 +1246,7 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                         meta = {"language": language,
                                 "model": str(
                                     getattr(engine, "model_name", "")
-                                    or actual_model()),
+                                    or api_engines.active_model(wanted, cfg)),
                                 "duration": duration}
                         if fmt == "json":
                             if verbose:
@@ -1231,7 +1279,7 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                 with contextlib.suppress(OSError):
                     os.remove(body_path)
 
-        def _create_job(self) -> None:
+        def _create_job(self, engine_id: str = "") -> None:
             if not self._authorized():
                 self._reject(401, "missing or wrong token")
                 return
@@ -1311,11 +1359,12 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
             except ValueError as e:
                 self._json(400, {"ok": False, "error": str(e)})
                 return
-            # One job runs on the active engine and its model; an
-            # unavailable one names its state instead of swapping in Whisper.
-            wanted, model = api_engines.active_pair(cfg)
+            # One job runs on the engine the address pins, or on the active
+            # one; its model is the settings'. An unavailable engine names its
+            # state instead of swapping in the other.
+            wanted, model = api_engines.pair_for(cfg, engine_id)
             try:
-                registry.check()
+                registry.check(wanted)
             except api_engines.EngineRefusal as e:
                 self._json(e.status, e.payload())
                 return
@@ -1394,6 +1443,10 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                 self._reject(403, "host or origin is not local")
                 return
             route = urllib.parse.urlsplit(self.path).path
+            # A pinned address cancels through the same job record.
+            pinned = _pinned_route(route)
+            if pinned is not None:
+                route = pinned[1]
             if not route.startswith("/jobs/"):
                 self._reject(404)
                 return

@@ -1,10 +1,12 @@
 """The active dictation engine and model the local HTTP API serves.
 
-One listener answers one set of addresses; a request never selects an engine
-or a model. The engine is the config's own ``engine`` (empty means
-Whisper) and the model is that engine's configured checkpoint: ``model`` for
-Whisper, ``gigaam_model`` for GigaAM. The API never downloads weights, because
-a request must not turn into a 464 MB transfer.
+One listener publishes three entry points: the common ``/v1`` and the two
+pinned ones, ``/whisper/v1`` and ``/gigaam/v1``. On ``/v1`` a request never
+selects an engine or a model: the engine is the config's own ``engine``
+(empty means Whisper) and the model is that engine's configured checkpoint.
+A pinned path pins the engine and still takes the model from the settings:
+``model`` for Whisper, ``gigaam_model`` for GigaAM. The API never downloads
+weights, because a request must not turn into a 464 MB transfer.
 
 Whisper is offered only on an install that has one (its active model is set in
 the config); GigaAM is offered when its package, torch and the configured
@@ -88,6 +90,31 @@ def active_pair(cfg: dict[str, Any]) -> tuple[str, str]:
     """The engine and model every request works with."""
     engine = active_engine(cfg)
     return engine, active_model(engine, cfg)
+
+
+def pair_for(cfg: dict[str, Any], engine_id: str = "") -> tuple[str, str]:
+    """The engine and model one request works with.
+
+    A pinned address names its engine and keeps the model the settings hold
+    for that engine; the common ``/v1`` follows ``cfg.engine``.
+    """
+    wanted = str(engine_id or "").strip().lower()
+    if not wanted:
+        return active_pair(cfg)
+    return wanted, active_model(wanted, cfg)
+
+
+PINNED_PATHS = {WHISPER: "/whisper/v1", GIGAAM: "/gigaam/v1"}
+
+
+def entry_path(engine_id: str) -> str:
+    """The pinned address one engine answers on; "" for an unknown engine."""
+    return PINNED_PATHS.get(str(engine_id or "").strip().lower(), "")
+
+
+def engine_base_url(port: int, engine_id: str) -> str:
+    """The absolute pinned address of one engine on this listener."""
+    return f"http://127.0.0.1:{int(port)}{entry_path(engine_id)}"
 
 
 def _weights_on_disk(model: str) -> bool:
@@ -252,13 +279,14 @@ def model_entries(cfg: dict[str, Any], engine_id: str) -> list[dict[str, Any]]:
     return entries
 
 
-def engine_entry(cfg: dict[str, Any], engine_id: str) -> dict[str, Any]:
+def engine_entry(cfg: dict[str, Any], engine_id: str,
+                 port: int | None = None) -> dict[str, Any]:
     """The facts a harness reads about one engine, a reference not a choice.
 
     ``models`` lists every model of the engine as a state;
-    ``default_model`` names the active one. There is no per-engine entry
-    point: ``base_url`` lives once at the top of ``/capabilities``
-    and location.json. The top-level ``model`` and ``languages`` describe the
+    ``default_model`` names the active one; ``path`` is the pinned address the
+    engine answers on and ``base_url`` its absolute form once the listener's
+    ``port`` is known. The top-level ``model`` and ``languages`` describe the
     engine's active model.
     """
     wanted = str(engine_id or "").strip().lower()
@@ -282,7 +310,7 @@ def engine_entry(cfg: dict[str, Any], engine_id: str) -> dict[str, Any]:
     else:
         raise EngineRefusal(400, "engine_unknown", wanted, "unknown",
                             "engine must be whisper or gigaam")
-    return {
+    entry: dict[str, Any] = {
         "id": wanted,
         "label": label,
         "model": model,
@@ -297,7 +325,13 @@ def engine_entry(cfg: dict[str, Any], engine_id: str) -> dict[str, Any]:
         # Both engines take /jobs now: the queue names the engine
         # per job; the channel options above stay Whisper's own.
         "jobs": True,
+        # The engine's own pinned entry point: a harness that speaks only
+        # Whisper or only GigaAM calls this one instead of the common /v1.
+        "path": entry_path(wanted),
     }
+    if port is not None:
+        entry["base_url"] = engine_base_url(int(port), wanted)
+    return entry
 
 
 def api_base_url(port: int) -> str:
@@ -325,15 +359,6 @@ def engine_not_selectable(cfg: dict[str, Any]) -> EngineRefusal:
                  f"engine is {engine} and the active model is "
                  f"{model or 'none'}"),
         active_engine=engine, active_model=model)
-
-
-def api_retired(cfg: dict[str, Any]) -> EngineRefusal:
-    """An old per-engine channel: the one address is ``/v1``."""
-    engine, model = active_pair(cfg)
-    return EngineRefusal(
-        410, "api_retired",
-        message="the per-engine channels are retired: call /v1",
-        active_engine=engine, active_model=model, address="/v1")
 
 
 class EngineRefusal(Exception):
@@ -403,6 +428,18 @@ def whisper_not_installed_refusal() -> EngineRefusal:
                          "Whisper is not installed on this machine")
 
 
+def engine_loading(engine_id: str, model: str = "") -> EngineRefusal:
+    """A pinned path's engine is not in memory yet: the name and a retry.
+
+    The load runs in the background, so the answer comes at once and never
+    holds the engine slot a dictation piece waits for.
+    """
+    return EngineRefusal(
+        503, "engine_loading", engine_id, "loading",
+        f"{engine_id} is loading: retry the request",
+        model=model, address=entry_path(engine_id))
+
+
 class ApiEngines:
     """The lazy registry one HTTP server uses.
 
@@ -419,19 +456,25 @@ class ApiEngines:
         self._lock = threading.Lock()
         self._built: dict[str, Any] = {}
         self._built_model: dict[str, str] = {}
+        # A pinned path loads its engine off the request thread: one pending
+        # load per engine and model, and the failure the retry answers with.
+        self._loading: set[tuple[str, str]] = set()
+        self._pinned_errors: dict[tuple[str, str], EngineRefusal] = {}
         # Called after a successful lazy build, so the published engine
         # reference stops lagging behind an engine that just became real.
         self._on_built = on_built
 
-    def check(self) -> str:
-        """Validate that the active engine can answer; returns its id.
+    def check(self, engine_id: str = "") -> str:
+        """Validate that one engine can answer; returns its id.
 
         This is the cheap check every request runs before it reads a body,
         decodes audio or claims the idle slot: it reads package and checkpoint
-        presence but does not load GigaAM. The engine is ``cfg.engine`` and the
-        model is its configured checkpoint; a request has no say.
+        presence but does not load GigaAM. The engine is the pinned path's own
+        or, with no argument, ``cfg.engine``; the model is that engine's
+        configured checkpoint. A request has no say.
         """
-        wanted = active_engine(self.cfg)
+        pinned = str(engine_id or "").strip().lower()
+        wanted = pinned or active_engine(self.cfg)
         if wanted == WHISPER:
             # An install with no Whisper at all refuses by name before any
             # loader call; an installed Whisper that is still coming keeps the
@@ -439,6 +482,9 @@ class ApiEngines:
             if not whisper_installed(self.cfg):
                 raise whisper_not_installed_refusal()
             if getattr(self.svc, "asr", None) is None:
+                if pinned:
+                    raise engine_loading(WHISPER, active_model(WHISPER,
+                                                               self.cfg))
                 raise EngineRefusal(503, "engine_not_ready", WHISPER,
                                     "loading", "the model is loading")
             return WHISPER
@@ -460,9 +506,9 @@ class ApiEngines:
                 "once to download them")
         return GIGAAM
 
-    def get(self) -> Any:
-        """The loaded engine for the active engine and model, through the slot."""
-        wanted = self.check()
+    def get(self, engine_id: str = "") -> Any:
+        """The loaded engine for one engine and its model, through the slot."""
+        wanted = self.check(engine_id)
         model = active_model(wanted, self.cfg)
         slot_model = getattr(self.svc, "slot_model", None)
         before = str(slot_model(wanted) if callable(slot_model) else "")
@@ -470,6 +516,72 @@ class ApiEngines:
         if before != model and self._on_built is not None:
             self._on_built(wanted)
         return engine
+
+    def get_pinned(self, engine_id: str) -> Any:
+        """The engine a pinned path serves, never loaded on the request thread.
+
+        A loaded engine answers at once. An engine that is not in memory yet
+        is loaded in the background and the request answers ``503
+        engine_loading`` with its name: the first pinned call never holds the
+        engine slot while a dictation piece waits for it, and the retry finds
+        the engine loaded. A load that failed keeps its named refusal.
+        """
+        wanted = self.check(engine_id)
+        model = active_model(wanted, self.cfg)
+        held = self._held(wanted, model)
+        if held is not None:
+            return held
+        failure = self._pinned_errors.get((wanted, model))
+        if failure is not None:
+            raise failure
+        self._start_load(wanted, model)
+        raise engine_loading(wanted, model)
+
+    def _held(self, engine_id: str, model_id: str) -> Any:
+        """The engine already serving this engine and model, read without a lock."""
+        slot = getattr(self.svc, "engine_slot", None)
+        held = slot.get(engine_id) if isinstance(slot, dict) else None
+        if held is not None and _slot_matches(engine_id, model_id, held):
+            return held
+        getter = getattr(self.svc, "dictation_engine", None)
+        engine = getter() if callable(getter) else getattr(self.svc, "asr", None)
+        if engine is None:
+            return None
+        if engine_id == WHISPER:
+            return engine if _slot_matches(WHISPER, model_id, engine) else None
+        if _engine_model(engine) == f"{GIGAAM}/{model_id}":
+            return engine
+        return None
+
+    def _start_load(self, engine_id: str, model_id: str) -> None:
+        """Load one engine in the background, once per engine and model."""
+        key = (engine_id, model_id)
+        with self._lock:
+            if key in self._loading:
+                return
+            self._loading.add(key)
+        threading.Thread(target=self._load_pinned, args=(engine_id, model_id),
+                         name=f"api-{engine_id}-load", daemon=True).start()
+
+    def _load_pinned(self, engine_id: str, model_id: str) -> None:
+        """The background loader: the slot builds it, the retry serves it."""
+        key = (engine_id, model_id)
+        try:
+            self._acquire(engine_id, model_id)
+        except Exception as e:  # the retry answers with the named refusal
+            self._pinned_errors[key] = (
+                e if isinstance(e, EngineRefusal) else EngineRefusal(
+                    409, "engine_unavailable", engine_id, "load_failed",
+                    f"{engine_id} failed to load: {e}"))
+            self.log.exception("Pinned %s channel failed to load: %s",
+                               engine_id, e)
+        else:
+            self._pinned_errors.pop(key, None)
+            if self._on_built is not None:
+                self._on_built(engine_id)
+        finally:
+            with self._lock:
+                self._loading.discard(key)
 
     def _acquire(self, engine_id: str, model_id: str) -> Any:
         acquire = getattr(self.svc, "acquire", None)
@@ -517,3 +629,18 @@ class ApiEngines:
 def _engine_model(engine: Any) -> str:
     """The model a loaded engine reports, empty for None."""
     return str(getattr(engine, "model_name", "") or "")
+
+
+def _slot_matches(engine_id: str, model_id: str, engine: Any) -> bool:
+    """Whether one held engine speaks this engine and model.
+
+    An engine without a reported name (a test double, an embedder) is taken
+    as matching: the slot keeps one model per engine, so its presence is the
+    answer, and a name that is present must still equal the pinned model.
+    """
+    name = _engine_model(engine)
+    if not name:
+        return True
+    if engine_id == GIGAAM:
+        return name == f"{GIGAAM}/{model_id}"
+    return name == model_id

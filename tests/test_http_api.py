@@ -453,7 +453,8 @@ def test_empty_gigaam_checkpoint_is_unavailable(monkeypatch):
     assert caught.value.reason == "checkpoint_missing"
 
 
-def test_location_publishes_one_entry_point(tmp_path, monkeypatch, gigaam_tools):
+def test_location_publishes_three_entry_points(tmp_path, monkeypatch,
+                                               gigaam_tools):
     import vibeforma.http_api as http_api
 
     target = tmp_path / "VibeForma" / "location.json"
@@ -471,9 +472,15 @@ def test_location_publishes_one_entry_point(tmp_path, monkeypatch, gigaam_tools)
     assert location["active_engine"] == "whisper"
     assert location["active_model"] == "large-v3-turbo"
     assert "default_engine" not in location
-    gigaam = {e["id"]: e for e in location["engines"]}["gigaam"]
+    engines = {e["id"]: e for e in location["engines"]}
+    gigaam = engines["gigaam"]
     assert gigaam["default_model"] == "v4_rnnt"
     assert "base_path" not in gigaam and "transcriptions_path" not in gigaam
+    # Three entries: the common one plus one pinned address per engine.
+    assert engines["whisper"]["path"] == "/whisper/v1"
+    assert engines["whisper"]["base_url"] == "http://127.0.0.1:49321/whisper/v1"
+    assert engines["gigaam"]["path"] == "/gigaam/v1"
+    assert engines["gigaam"]["base_url"] == "http://127.0.0.1:49321/gigaam/v1"
 
 
 def test_capabilities_names_the_active_pair(channel_server):
@@ -488,6 +495,11 @@ def test_capabilities_names_the_active_pair(channel_server):
     entries = {e["id"]: e for e in payload["engines"]}
     assert set(entries) == {"whisper", "gigaam"}
     assert entries["gigaam"]["default_model"] == "v4_rnnt"
+    assert entries["gigaam"]["path"] == "/gigaam/v1"
+    assert entries["gigaam"]["base_url"] == f"http://127.0.0.1:{port}/gigaam/v1"
+    assert entries["whisper"]["path"] == "/whisper/v1"
+    assert entries["whisper"]["base_url"] == (
+        f"http://127.0.0.1:{port}/whisper/v1")
     assert "base_path" not in entries["gigaam"]
     assert "default_engine" not in payload
 
@@ -572,19 +584,113 @@ def test_v1_engine_field_is_refused_with_the_active_pair(channel_server,
     assert service.acquired == []
 
 
-def test_retired_channel_paths_name_the_one_address(channel_server, service):
+def test_pinned_channels_serve_their_own_engine(channel_server, service):
+    # A pinned path names the engine that answers: Whisper's text comes from
+    # Whisper while the settings keep GigaAM, and the other way round.
+    gigaam = service.acquire("gigaam", "v4_rnnt")
     body, ctype = _multipart({"file": ("a.wav", b"RIFF")})
 
-    for path in ("/whisper/v1/audio/transcriptions",
-                 "/gigaam/v1/audio/transcriptions",
-                 "/whisper/transcribe", "/gigaam/transcribe"):
+    status, payload = _post(channel_server,
+                            path="/whisper/v1/audio/transcriptions",
+                            body=body, content_type=ctype)
+    assert status == 200, payload
+    assert json.loads(payload)["text"] == "whisper"
+
+    status, payload = _post(channel_server,
+                            path="/gigaam/v1/audio/transcriptions",
+                            body=body, content_type=ctype)
+    assert status == 200, payload
+    assert json.loads(payload)["text"] == "gigaam"
+    assert gigaam.calls != []
+    # The connection moved neither the engine nor a model.
+    assert service.cfg["engine"] == "gigaam"
+    assert service.cfg["model"] == "large-v3-turbo"
+    assert service.cfg["gigaam_model"] == "v4_rnnt"
+
+
+def test_pinned_paths_keep_transcribe_on_the_common_entry(channel_server):
+    # /transcribe is the one route that stays on /v1.
+    body, ctype = _multipart({"file": ("a.wav", b"RIFF")})
+
+    for path in ("/whisper/transcribe", "/gigaam/transcribe",
+                 "/whisper/v1/transcribe", "/gigaam/v1/transcribe"):
         status, payload = _post(channel_server, path=path, body=body,
                                 content_type=ctype)
-        assert status == 410, (path, payload)
+        assert status == 404, (path, payload)
+
+
+def test_pinned_jobs_run_on_their_engine(channel_server, service):
+    queue = FakeQueue()
+    service.file_jobs = queue
+    body, ctype = _multipart({"file": ("clip.wav", b"RIFF")})
+
+    status, payload = _post(channel_server, path="/whisper/v1/jobs",
+                            body=body, content_type=ctype)
+    assert status == 202, payload
+    assert queue.submitted["engine"] == "whisper"
+    assert queue.submitted["model"] == "large-v3-turbo"
+    assert json.loads(payload)["engine"] == "whisper"
+
+    status, payload = _get(channel_server, path="/whisper/v1/jobs/job-1")
+    assert status == 200, payload
+    assert json.loads(payload)["engine"] == "whisper"
+
+    status, payload = _delete(channel_server, path="/whisper/v1/jobs/job-1")
+    assert status == 200, payload
+
+
+def test_first_pinned_request_answers_loading_and_the_retry_serves(
+        channel_server, service):
+    # F66: a cold pinned channel answers at once instead of holding the engine
+    # slot a dictation piece may be waiting for; the retry finds it loaded.
+    body, ctype = _multipart({"file": ("a.wav", b"RIFF")})
+    deadline = time.monotonic() + 10.0
+    status, payload = 503, b""
+    while time.monotonic() < deadline:
+        status, payload = _post(channel_server,
+                                path="/gigaam/v1/audio/transcriptions",
+                                body=body, content_type=ctype)
+        if status == 200:
+            break
+        assert status == 503, payload
         error = json.loads(payload)
-        assert error["code"] == "api_retired"
-        assert error["address"] == "/v1"
-    assert service.acquired == []
+        assert error["code"] == "engine_loading"
+        assert error["engine"] == "gigaam"
+        time.sleep(0.05)
+    assert status == 200, payload
+    assert json.loads(payload)["text"] == "gigaam"
+
+
+def test_pinned_channel_of_an_absent_engine_is_named(whisper_less_server):
+    httpd, _svc = whisper_less_server
+    body, ctype = _multipart({"file": ("a.wav", b"RIFF")})
+
+    status, payload = _post(httpd, path="/whisper/v1/audio/transcriptions",
+                            body=body, content_type=ctype)
+    assert status == 503, payload
+    error = json.loads(payload)
+    assert error["code"] == "engine_not_installed"
+    assert error["engine"] == "whisper"
+    assert error["reason"] == "whisper_not_installed"
+
+
+def test_pinned_gigaam_without_the_package_is_named(channel_server,
+                                                    monkeypatch):
+    import vibeforma.api_engines as api_engines
+
+    monkeypatch.setattr(
+        api_engines, "probe",
+        lambda _engine: (False, "engine.reason.gigaam_missing"))
+    body, ctype = _multipart({"file": ("a.wav", b"RIFF")})
+
+    status, payload = _post(channel_server,
+                            path="/gigaam/v1/audio/transcriptions",
+                            body=body, content_type=ctype)
+    assert status == 409, payload
+    error = json.loads(payload)
+    assert error["code"] == "engine_unavailable"
+    assert error["engine"] == "gigaam"
+    assert error["reason"] == "gigaam_not_installed"
 
 
 def test_per_model_paths_are_refused(channel_server, service):
@@ -1823,7 +1929,8 @@ def _clear_root(root):
         child.destroy()
 
 
-def _system_tab_host(root, cfg):
+def _connect_tab_host(root, cfg):
+    """The live API block lives on Settings -> Connection, not on System."""
     import tkinter
     import types
 
@@ -1843,9 +1950,9 @@ def _system_tab_host(root, cfg):
                 input_device_names=lambda: [],
                 open_onboarding=lambda: None)
             frame = tkinter.Frame(root)
-            self._frame_key[frame] = "system"
+            self._frame_key[frame] = "connect"
             frame.pack()
-            self._build_system_tab(frame)
+            self._build_connect_tab(frame)
 
     return Host()
 
@@ -1855,7 +1962,7 @@ def test_ai_notes_hide_once_the_api_is_saved_on(tk_root):
     # turning the API on and minting the key must drop both, and turning
     # it off again must show the off note back.
     cfg = {"locale": "en", "http_api": False, "http_port": 8787}
-    host = _system_tab_host(tk_root, cfg)
+    host = _connect_tab_host(tk_root, cfg)
     try:
         assert host._ai_off_note.winfo_manager() == "grid"
         assert host._ai_no_key_note.winfo_manager() == "grid"
@@ -1876,7 +1983,7 @@ def test_copy_ai_instruction_carries_the_minted_key(tk_root):
     # the tab was built, so after enabling the API the copy still said
     # "Key: -"; the text is now read live at copy time.
     cfg = {"locale": "en", "http_api": False, "http_port": 8787}
-    host = _system_tab_host(tk_root, cfg)
+    host = _connect_tab_host(tk_root, cfg)
     try:
         assert "Key: -" in host._ai_instruction()
         cfg["http_api"] = True
@@ -1897,7 +2004,7 @@ def test_ai_notes_follow_the_actual_bound_port(tk_root):
 
     cfg = {"locale": "en", "http_api": True, "http_port": 8787,
            "http_token": "already-here"}
-    host = _system_tab_host(tk_root, cfg)
+    host = _connect_tab_host(tk_root, cfg)
     try:
         assert "8787" in str(host._ai_http_note.cget("text"))
         host.svc.http_server = types.SimpleNamespace(
@@ -2175,3 +2282,4 @@ def test_location_files_never_carry_a_token(tmp_path, monkeypatch):
         assert "http_token" not in data
         assert "token" not in data
         assert secret not in text
+

@@ -510,7 +510,7 @@ def models_step(target, models, vp, log, gigaam_ready=True):
 
 
 def write_config(target, model, device, compute, language, log, ask=None,
-                 gigaam_model="", input_device=None):
+                 gigaam_model="", input_device=None, external_asr_url=""):
     """Write a fresh config, or fix the device of an existing one.
 
     A config left with device=cuda on a machine without CUDA is the exact
@@ -551,6 +551,11 @@ def write_config(target, model, device, compute, language, log, ask=None,
             wrote = True
             log.write("   config.json: input_device="
                       + (cfg["input_device"] or "system default"))
+        ext_url = str(external_asr_url or "").strip()
+        if ext_url and cfg.get("external_asr_url", "") != ext_url:
+            cfg["external_asr_url"] = ext_url
+            wrote = True
+            log.write(f"   config.json: external_asr_url={ext_url}")
         if not cfg.get("language"):
             cfg["language"] = language
             wrote = True
@@ -569,8 +574,14 @@ def write_config(target, model, device, compute, language, log, ask=None,
             "input_device": input_device if input_device is not None else ""}
     if gigaam_model:
         data["gigaam_model"] = gigaam_model
-    if not model:
+    ext_url = str(external_asr_url or "").strip()
+    if ext_url:
+        data["external_asr_url"] = ext_url
+    if not model and gigaam_model:
         # a GigaAM-only set starts on the engine its weights serve
+        data["engine"] = "gigaam"
+    elif not model and not ext_url:
+        # preserve existing behavior when neither model nor external ASR is set
         data["engine"] = "gigaam"
     try:
         with open(path, "w", encoding="utf-8") as handle:

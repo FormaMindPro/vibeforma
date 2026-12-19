@@ -612,6 +612,11 @@ def add_model_flags(parser):
                              "substring saved as input_device; an empty "
                              "value is the system default; like --model "
                              "and --models, it closes the dialog")
+    parser.add_argument("--external-asr-url", default="",
+                        help="OpenAI-compatible ASR server URL (e.g. "
+                             "http://127.0.0.1:3900 for VoiceStudio); "
+                             "skips downloading local Whisper weights "
+                             "and closes the dialog")
 
 
 def _one_per_engine(ids):
@@ -650,13 +655,19 @@ def models_from_args(args):
     if single and single not in ids:
         ids.append(single)
     input_device = getattr(args, "input_device", None)
-    if not ids and input_device is None:
+    external_url = str(getattr(args, "external_asr_url", "") or "").strip()
+    if not ids and input_device is None and not external_url:
         return None
     for one in ids:
         if by_id(one) is None:
             raise InstallError(
                 f"Unknown model {one} - available: {ALL_MODEL_IDS}")
     _one_per_engine(ids)
+    if external_url:
+        picked = [e.id for e in LANGUAGE_MODELS if e.id in ids]
+        choice = _choice(picked, "", input_device)
+        choice["external_asr_url"] = external_url
+        return choice
     picked = [e.id for e in LANGUAGE_MODELS if e.id in ids] or default_models()
     return _choice(picked, "", input_device)
 
@@ -674,6 +685,9 @@ def log_model_plan(log, choice, device, compute, local_model=False):
                   f"nothing to download)   Device: {device} ({compute})   "
                   f"Language: {language}")
         return
+    if choice.get("external_asr_url"):
+        log.write(f"External ASR: {choice['external_asr_url']} "
+                  "(local Whisper skipped)")
     picked = [e for e in LANGUAGE_MODELS if e.id in (choice.get("models") or [])]
     parts = ", ".join(f"{e.id} (~{e.gb:.1f} GB)" for e in picked) or "none"
     total = sum(e.gb for e in picked)

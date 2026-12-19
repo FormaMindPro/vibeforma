@@ -306,7 +306,8 @@ def run(args, log):
         step(log, "config.json", "write or fix model, device and language",
              lambda: write_config(target, model, device, compute, language,
                                   log, ask=ask_console, gigaam_model=gigaam_model,
-                                  input_device=choice.get("input_device")))
+                                  input_device=choice.get("input_device"),
+                                  external_asr_url=choice.get("external_asr_url", "")))
         step(log, "Shortcuts", "desktop + startup + Start menu",
              lambda: make_shortcuts(target, log))
         if legacy:

@@ -63,14 +63,24 @@ def test_never_negative_on_a_small_screen():
     assert wl.place_xy(1200, 900, 600, 500) == (0, 0)
 
 
+def test_layout_mode_breakpoints():
+    assert wl.layout_mode(1200, 760) == (False, False, wl.SIDEBAR_WIDE_W)
+    assert wl.layout_mode(920, 760) == (True, False, wl.SIDEBAR_COMPACT_W)
+    assert wl.layout_mode(1200, 560) == (False, True, wl.SIDEBAR_WIDE_W)
+    assert wl.layout_mode(900, 520) == (True, True, wl.SIDEBAR_COMPACT_W)
+    assert wl.layout_mode(1200, 760, scale=1.5) == (
+        True, True, round(wl.SIDEBAR_COMPACT_W * 1.5)
+    )
+
+
 # -- F69: the module docstring names every sidebar section -------------------
 def test_the_docstring_counts_the_sections_it_lists():
     text = _source()
     docstring = text.split('"""', 2)[1]
-    assert "nine sections" in docstring
+    assert "ten sections" in docstring
     pane = _method(text, "_create_panes")
     title_keys = sorted(set(re.findall(r'"tabs\.[a-z]+"', pane)))
-    assert len(title_keys) == 9
+    assert len(title_keys) == 10
 
 
 def test_the_docstring_lists_each_sidebar_section_by_name():

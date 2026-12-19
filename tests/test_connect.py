@@ -10,6 +10,17 @@ def test_endpoint_is_loopback():
     assert connect.endpoint(8787) == "http://127.0.0.1:8787"
 
 
+def test_endpoint_names_the_three_entry_points():
+    assert connect.api_endpoint(8787) == "http://127.0.0.1:8787/v1"
+    assert connect.channel_endpoint(
+        8787, "whisper") == "http://127.0.0.1:8787/whisper/v1"
+    assert connect.channel_endpoint(
+        8787, "gigaam") == "http://127.0.0.1:8787/gigaam/v1"
+    # The address names the engine; the model stays the settings' own. An
+    # unknown engine has no pinned path, so the address is the listener root.
+    assert connect.channel_endpoint(8787, "") == "http://127.0.0.1:8787"
+
+
 def test_mcp_command_points_into_the_install_root():
     command = connect.mcp_command(r"D:\VibeForma")
     assert command.replace("\\", "/").endswith("VibeForma/mcp.cmd")

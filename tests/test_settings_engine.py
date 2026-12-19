@@ -470,7 +470,7 @@ def test_the_reason_for_a_blocked_language_is_exact():
 
 
 @pytest.mark.windows
-def test_engines_note_names_one_entry_point():
+def test_engines_note_names_the_pinned_entry_points():
     from settings_window import engines_note
 
     text = engines_note(
@@ -478,13 +478,18 @@ def test_engines_note_names_one_entry_point():
         lambda engine_id: {"gigaam": "GigaAM", "whisper": "Whisper"}[engine_id])
 
     assert "GigaAM" in text and "Whisper" in text
-    assert "http://127.0.0.1:8787/v1" in text
-    assert text.count("http://") == 1
-    assert "/gigaam/v1" not in text and "/whisper/v1" not in text
+    assert text == ("GigaAM - http://127.0.0.1:8787/gigaam/v1; "
+                    "Whisper - http://127.0.0.1:8787/whisper/v1")
+    assert text.count("http://") == 2
+    # A pinned address names its engine, never a model or a language.
+    assert "v4_rnnt" not in text and "large" not in text
 
     alone = engines_note(8787, ["whisper"], lambda _engine_id: "Whisper")
 
-    assert alone == "Whisper - http://127.0.0.1:8787/v1"
+    assert alone == "Whisper - http://127.0.0.1:8787/whisper/v1"
+
+    # No engine available: the note names the common entry point alone.
+    assert engines_note(8787, [], str) == "http://127.0.0.1:8787/v1"
 
 
 def test_the_language_note_says_the_language_is_shared():

@@ -17,6 +17,7 @@ import errors
 import hallucination
 import history
 import model_files
+import opencode_client
 import snippets
 import stats
 import textclean
@@ -1162,6 +1163,8 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                         or engine_catalog.DEFAULT_ENGINE).strip().lower()
         if engine_id == engine_catalog.WHISPER:
             model = str(self.cfg.get("model") or "").strip()
+            if not model and str(self.cfg.get("external_asr_url") or "").strip():
+                model = "external"
         else:
             model = str(self.cfg.get("gigaam_model")
                         or engine_catalog.DEFAULT_GIGAAM_MODEL).strip()
@@ -1581,6 +1584,41 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             text, cleanup_hits = textclean.apply(text, self.cfg)
             if cleanup_hits:
                 self.log.info("Text cleanup: %d change(s)", cleanup_hits)
+            # Optional OpenCode V2 rewrite (Hex-compatible local service).
+            # Runs only when opted in globally or by the matched app profile,
+            # and fails open to the pre-rewrite text on error, timeout, or cancel.
+            if self.cfg.get("opencode_enabled", False) or (
+                isinstance(profile, dict)
+                and profile.get("opencode_enabled") is True
+            ):
+                vocab_terms = [
+                    str(item.get("to") or "")
+                    for item in dictionary.merge(
+                        self.cfg.get("dictionary"),
+                        profile.get("dictionary") if profile else None,
+                    )
+                    if isinstance(item, dict) and item.get("to")
+                ]
+                hotwords = str(self.cfg.get("hotwords") or "")
+                if hotwords:
+                    vocab_terms.extend(
+                        part.strip()
+                        for part in hotwords.replace(";", ",").split(",")
+                        if part.strip()
+                    )
+                text, oc_changed = opencode_client.rewrite_dictation(
+                    text,
+                    self.cfg,
+                    profile=profile,
+                    vocabulary=vocab_terms,
+                    cancel_evt=self._cancel_evt,
+                    log=self.log,
+                )
+                if oc_changed:
+                    self.log.info("OpenCode rewrite: applied")
+                if self._cancel_evt.is_set():
+                    self._discard_cancelled()
+                    return
             if not text:
                 # The cleanup dropped the whole phrase (fillers only):
                 # nothing reaches the field, and the person hears about it.
@@ -2456,6 +2494,8 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         if wanted == engine_catalog.GIGAAM:
             return self._gigaam_file_engine(model_id)
         model = str(self.cfg.get("model") or "").strip()
+        if not model and str(self.cfg.get("external_asr_url") or "").strip():
+            model = "external"
         if not model:
             return getattr(self, "asr", None)
         try:
