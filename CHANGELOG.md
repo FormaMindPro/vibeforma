@@ -1,3 +1,14 @@
+## 0.6.8 — 2026-12-19
+
+### Improved
+- **Background `wetext` prewarm (`app/textclean.py`, `app/vibeforma/service.py`).**
+  Warms the configured `text_cleanup` normalizer in a single daemon thread once
+  the service reaches `idle` (fail-open when `wetext` is absent, skipped when
+  `text_cleanup` is disabled). Measured first spoken number drops from `564 ms`
+  to `6.8 ms` (~83x faster).
+- **Cached Win32 `ctypes` bindings (`app/insert.py`).** Reuses module-cached
+  `user32`/`kernel32` function signatures across clipboard and window queries.
+
 ## 0.6.7 — 2026-12-19
 
 ### Added
