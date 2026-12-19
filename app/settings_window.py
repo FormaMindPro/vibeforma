@@ -1,8 +1,8 @@
 """Settings dialog (tkinter Toplevel) — lives on the HUD main thread.
 
-Localized through i18n (en/ru shipped). A sidebar of ten sections
+Localized through i18n (en/ru shipped). A sidebar of eleven sections
 (Recording / Hotkeys / Model & language / Dictionary / Snippets / History /
-Statistics / Appearance / Connection / System) keeps the window compact no matter how many
+Meetings / Statistics / Appearance / Connection / System) keeps the window compact no matter how many
 settings land. The model tab switches models through a progress dialog (download ->
 load -> remove old on request). Dictionary, snippets and history are local:
 no cloud, no account.

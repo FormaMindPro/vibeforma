@@ -1,3 +1,24 @@
+## 0.6.7 — 2026-12-19
+
+### Added
+- **Meetings full-text search & standalone CLI (`app/meeting_search.py`,
+  `app/meetings_cli.py`).** Search transcripts and saved notes across all
+  meetings with quoted exact phrases, RU/EN prefix stemming, fuzzy matching,
+  date bounds (`--since`/`--from`/`--to`), and strict ranking. Standalone CLI
+  supports `list`, `show`, `chapters`, `search`, and `export --format
+  md|srt|vtt` with `--json` and stable exit codes (`0`/`2`/`3`) without
+  launching the service.
+- **Read-only Meetings MCP tools (`app/vibeforma/mcp_server.py`).** Adds five
+  offline-safe read-only tools reading directly from the meetings folder:
+  `vibeforma_meetings_list`, `vibeforma_meeting_search`,
+  `vibeforma_meeting_transcript` (cursor-paginated, speaker filter),
+  `vibeforma_meeting_notes`, and `vibeforma_meeting_chapters`.
+
+### Fixed
+- **Release CI checks from v0.6.6.** Updated the `settings_window.py` module
+  docstring section count (`ten` -> `eleven`, adding `Meetings`) and synced
+  `tests/test_file_mode.py` expected version to `0.6.7`.
+
 ## 0.6.6 — 2026-12-19
 
 ### Added

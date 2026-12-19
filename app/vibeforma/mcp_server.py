@@ -1,25 +1,33 @@
-"""MCP server over stdio: the local HTTP API as tools for an AI agent.
+"""MCP server over stdio: the local HTTP API and read-only meeting store.
 
 The server speaks newline-delimited JSON-RPC 2.0, the MCP stdio transport,
 and writes protocol messages to stdout only. It finds the running service
 through location.json in %LOCALAPPDATA%\\VibeForma and reads the token from
 the config file that location.json names. No network listener is opened:
-the service stays loopback-only.
+the service stays loopback-only. Meeting tools read directly from the local
+meetings directory and work even when the VibeForma service is not running.
 """
 from __future__ import annotations
 
+import importlib
 import io
 import ipaddress
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from dataclasses import asdict, is_dataclass
+from datetime import datetime
 from typing import Any, NamedTuple, TextIO
 
+import config
+import meeting_notes
+import meetings
 from config import VERSION
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -31,6 +39,16 @@ FILE_FORMATS = ("txt", "json", "srt", "vtt")
 ENDED_STATES = ("error", "cancelled", "skipped")
 ALLOWED_SCHEME = "http"
 ALLOWED_HOST = "127.0.0.1"
+MEETING_SPEAKERS = ("you", "them", "all")
+DEFAULT_MEETINGS_LIMIT = 20
+MAX_MEETINGS_LIMIT = 200
+DEFAULT_SEARCH_LIMIT = 20
+MAX_SEARCH_LIMIT = 100
+DEFAULT_TRANSCRIPT_MAX_CHARS = 4000
+MAX_SNIPPET_CHARS = 240
+_SAFE_MEETING_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_QUOTED_PHRASE_RE = re.compile(r'"([^"]+)"')
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class ServiceError(RuntimeError):
@@ -133,6 +151,165 @@ TOOLS: list[dict[str, Any]] = [
                 },
             },
             "required": ["job_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "vibeforma_meetings_list",
+        "description": (
+            "Read-only list of local recorded meetings, newest first. Works "
+            "even when the VibeForma service is not running."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_MEETINGS_LIMIT,
+                    "description": (
+                        "Maximum number of meetings to return (default 20)."
+                    ),
+                },
+                "since": {
+                    "type": ["string", "number"],
+                    "description": (
+                        "Only include meetings started at or after this Unix "
+                        "timestamp or ISO 8601 date/datetime."
+                    ),
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "vibeforma_meeting_search",
+        "description": (
+            "Read-only search across local meeting transcripts and saved "
+            "notes. Supports case-insensitive terms and quoted exact phrases."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "Search query; wrap exact phrases in double quotes."
+                    ),
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_SEARCH_LIMIT,
+                    "description": (
+                        "Maximum number of matching hits to return (default 20)."
+                    ),
+                },
+                "since": {
+                    "type": ["string", "number"],
+                    "description": (
+                        "Only search meetings started at or after this Unix "
+                        "timestamp or ISO 8601 date/datetime."
+                    ),
+                },
+                "until": {
+                    "type": ["string", "number"],
+                    "description": (
+                        "Only search meetings started at or before this Unix "
+                        "timestamp or ISO 8601 date/datetime."
+                    ),
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "vibeforma_meeting_transcript",
+        "description": (
+            "Read-only paginated access to a meeting transcript. Uses "
+            "cursor-based pagination so long transcripts are never silently "
+            "truncated."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "meeting_id": {
+                    "type": "string",
+                    "description": "The meeting identifier.",
+                },
+                "start_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Optional range start time in seconds.",
+                },
+                "end_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Optional range end time in seconds.",
+                },
+                "speaker": {
+                    "type": "string",
+                    "enum": list(MEETING_SPEAKERS),
+                    "description": (
+                        "Filter by speaker stream: you, them, or all (default)."
+                    ),
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": (
+                        "Soft character budget per page (default 4000). A "
+                        "single segment longer than max_chars is still "
+                        "returned in full."
+                    ),
+                },
+                "cursor": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": (
+                        "Segment offset to start reading from (default 0). "
+                        "Pass next_cursor from the previous response."
+                    ),
+                },
+            },
+            "required": ["meeting_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "vibeforma_meeting_notes",
+        "description": (
+            "Read-only fetch of persisted notes.json for a meeting. Never "
+            "regenerates or writes notes; returns null when absent."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "meeting_id": {
+                    "type": "string",
+                    "description": "The meeting identifier.",
+                },
+            },
+            "required": ["meeting_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "vibeforma_meeting_chapters",
+        "description": (
+            "Read-only list of meeting chapters from persisted notes.json, or "
+            "computed in memory without writing anything to disk."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "meeting_id": {
+                    "type": "string",
+                    "description": "The meeting identifier.",
+                },
+            },
+            "required": ["meeting_id"],
             "additionalProperties": False,
         },
     },
@@ -353,6 +530,480 @@ def tool_job_status(service: Service, job_id: str) -> dict[str, Any]:
     return api_json(service, "GET", "/jobs/" + quoted)
 
 
+def load_meetings_dir(location_path: str | None = None) -> str:
+    """Resolve the local meetings folder without requiring the service."""
+    cfg: dict[str, Any] | None = None
+    target = location_path or default_location_path()
+    if target and os.path.isfile(target):
+        try:
+            with open(target, encoding="utf-8") as handle:
+                location = json.load(handle)
+        except (OSError, ValueError):
+            location = None
+        if isinstance(location, dict):
+            config_path = str(location.get("config") or "")
+            if config_path and os.path.isfile(config_path):
+                try:
+                    with open(config_path, encoding="utf-8") as handle:
+                        loaded = json.load(handle)
+                except (OSError, ValueError):
+                    loaded = None
+                if isinstance(loaded, dict):
+                    cfg = loaded
+    if cfg is None:
+        cfg = config.load()
+    return str(meetings.meetings_dir(cfg))
+
+
+def _parse_int(
+    value: Any,
+    default: int,
+    *,
+    name: str,
+    minimum: int,
+    maximum: int | None = None,
+) -> int:
+    """Parse an integer argument strictly and enforce bounds."""
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        raise ServiceError(f"{name} must be an integer")
+    if isinstance(value, float) and not value.is_integer():
+        raise ServiceError(f"{name} must be an integer")
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as error:
+        raise ServiceError(f"{name} must be an integer") from error
+    if parsed < minimum:
+        raise ServiceError(f"{name} must be >= {minimum}")
+    if maximum is not None and parsed > maximum:
+        return maximum
+    return parsed
+
+
+def _parse_float_opt(value: Any, *, name: str) -> float | None:
+    """Parse an optional non-negative float argument."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ServiceError(f"{name} must be a number")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as error:
+        raise ServiceError(f"{name} must be a number") from error
+    if parsed < 0:
+        raise ServiceError(f"{name} must be >= 0")
+    return parsed
+
+
+def _parse_timestamp(value: Any, *, end_of_day: bool = False) -> float | None:
+    """Parse a Unix timestamp or ISO 8601 date/datetime into epoch seconds."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ServiceError("invalid timestamp")
+    if isinstance(value, (int, float)):
+        return float(value)
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        pass
+    if _ISO_DATE_RE.match(raw):
+        try:
+            dt = datetime.strptime(raw, "%Y-%m-%d")
+        except ValueError as error:
+            raise ServiceError(f"invalid timestamp: {raw}") from error
+        if end_of_day:
+            dt = dt.replace(hour=23, minute=59, second=59, microsecond=999999)
+        return dt.timestamp()
+    iso = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
+    try:
+        dt = datetime.fromisoformat(iso)
+    except ValueError as error:
+        raise ServiceError(f"invalid timestamp: {raw}") from error
+    return dt.timestamp()
+
+
+def _resolve_meeting_folder(store: meetings.MeetingStore, meeting_id: str) -> str:
+    """Validate meeting_id against path traversal and resolve its folder."""
+    raw = meeting_id.strip()
+    if not raw or not _SAFE_MEETING_ID_RE.match(raw):
+        raise ServiceError(f"invalid meeting_id: {meeting_id}")
+    folder = store._folder_for_id(raw)
+    if folder is None:
+        raise ServiceError(f"unknown meeting: {raw}")
+    real_root = os.path.realpath(store.root_dir)
+    real_folder = os.path.realpath(folder)
+    if (
+        os.path.commonpath([real_root, real_folder]) != real_root
+        or real_folder == real_root
+    ):
+        raise ServiceError(f"invalid meeting_id: {meeting_id}")
+    if not os.path.isfile(os.path.join(folder, "meta.json")):
+        raise ServiceError(f"unknown meeting: {raw}")
+    return str(folder)
+
+
+def _count_segments(folder: str) -> int:
+    """Count valid transcript segments in a meeting folder without writing."""
+    tr_path = os.path.join(folder, "transcript.jsonl")
+    if not os.path.isfile(tr_path):
+        return 0
+    count = 0
+    try:
+        with open(tr_path, encoding="utf-8") as handle:
+            for line in handle:
+                raw = line.strip()
+                if not raw:
+                    continue
+                try:
+                    item = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(item, dict) and str(item.get("text") or "").strip():
+                    count += 1
+    except OSError:
+        return 0
+    return count
+
+
+def _parse_search_terms(query: str) -> list[str]:
+    """Split query into casefolded quoted exact phrases and plain terms."""
+    terms: list[str] = []
+    seen: set[str] = set()
+    for phrase in _QUOTED_PHRASE_RE.findall(query):
+        cleaned = phrase.strip().casefold()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            terms.append(cleaned)
+    remainder = _QUOTED_PHRASE_RE.sub(" ", query).replace('"', " ")
+    for token in remainder.split():
+        cleaned = token.strip().casefold()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            terms.append(cleaned)
+    return terms
+
+
+def _make_snippet(text: str, terms: list[str], max_chars: int = MAX_SNIPPET_CHARS) -> str:
+    """Return a concise excerpt centered around the first matching term."""
+    clean = " ".join(text.split())
+    if len(clean) <= max_chars:
+        return clean
+    low = clean.casefold()
+    pos = -1
+    for term in terms:
+        idx = low.find(term)
+        if idx != -1 and (pos == -1 or idx < pos):
+            pos = idx
+    if pos < 0:
+        return clean[: max_chars - 1].rstrip() + "..."
+    half = max_chars // 2
+    start = max(0, pos - half)
+    end = min(len(clean), start + max_chars)
+    start = max(0, end - max_chars)
+    prefix = "..." if start > 0 else ""
+    suffix = "..." if end < len(clean) else ""
+    return f"{prefix}{clean[start:end].strip()}{suffix}"
+
+
+def _try_external_meeting_search(
+    root_dir: str,
+    query: str,
+    *,
+    limit: int,
+    since_ts: float | None,
+    until_ts: float | None,
+) -> dict[str, Any] | None:
+    """Delegate to optional meeting_search module when available at runtime."""
+    try:
+        module = importlib.import_module("meeting_search")
+    except ImportError:
+        return None
+    fn = getattr(module, "search_meetings", None)
+    if not callable(fn):
+        return None
+    raw = fn(root_dir, query, limit=limit, since=since_ts, until=until_ts)
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, list):
+        serialized: list[Any] = []
+        for item in raw:
+            if is_dataclass(item) and not isinstance(item, type):
+                serialized.append(asdict(item))
+            else:
+                serialized.append(item)
+        return {
+            "query": query,
+            "results": serialized,
+            "total_matches": len(serialized),
+        }
+    return None
+
+
+def tool_meetings_list(
+    root_dir: str,
+    *,
+    limit: int = DEFAULT_MEETINGS_LIMIT,
+    since: Any = None,
+) -> dict[str, Any]:
+    """List local recorded meetings newest first without modifying disk."""
+    safe_limit = _parse_int(
+        limit,
+        DEFAULT_MEETINGS_LIMIT,
+        name="limit",
+        minimum=1,
+        maximum=MAX_MEETINGS_LIMIT,
+    )
+    since_ts = _parse_timestamp(since, end_of_day=False)
+    store = meetings.MeetingStore(root_dir)
+    records = store.list_meetings()
+    if since_ts is not None:
+        records = [rec for rec in records if rec.started_at >= since_ts]
+    total = len(records)
+    summaries: list[dict[str, Any]] = []
+    for rec in records[:safe_limit]:
+        summaries.append({
+            "meeting_id": rec.meeting_id,
+            "title": rec.title,
+            "started_at": rec.started_at,
+            "ended_at": rec.ended_at,
+            "segment_count": _count_segments(rec.folder),
+            "has_notes": os.path.isfile(os.path.join(rec.folder, "notes.json")),
+        })
+    return {"meetings": summaries, "total": total}
+
+
+def tool_meeting_search(
+    root_dir: str,
+    query: str,
+    *,
+    limit: int = DEFAULT_SEARCH_LIMIT,
+    since: Any = None,
+    until: Any = None,
+) -> dict[str, Any]:
+    """Search transcripts and saved notes across local meetings."""
+    cleaned_query = query.strip()
+    if not cleaned_query:
+        raise ServiceError("query is required")
+    safe_limit = _parse_int(
+        limit,
+        DEFAULT_SEARCH_LIMIT,
+        name="limit",
+        minimum=1,
+        maximum=MAX_SEARCH_LIMIT,
+    )
+    since_ts = _parse_timestamp(since, end_of_day=False)
+    until_ts = _parse_timestamp(until, end_of_day=True)
+    if since_ts is not None and until_ts is not None and until_ts < since_ts:
+        raise ServiceError("until must be >= since")
+
+    delegated = _try_external_meeting_search(
+        root_dir,
+        cleaned_query,
+        limit=safe_limit,
+        since_ts=since_ts,
+        until_ts=until_ts,
+    )
+    if delegated is not None:
+        return delegated
+
+    terms = _parse_search_terms(cleaned_query)
+    if not terms:
+        raise ServiceError("query is required")
+
+    store = meetings.MeetingStore(root_dir)
+    results: list[dict[str, Any]] = []
+    total_matches = 0
+    for rec in store.list_meetings():
+        if since_ts is not None and rec.started_at < since_ts:
+            continue
+        if until_ts is not None and rec.started_at > until_ts:
+            continue
+        notes = meeting_notes.load_notes(rec.folder)
+        if notes is not None:
+            notes_blob = f"{notes.title} {notes.summary}".strip()
+            if notes_blob and all(term in notes_blob.casefold() for term in terms):
+                total_matches += 1
+                if len(results) < safe_limit:
+                    results.append({
+                        "meeting_id": rec.meeting_id,
+                        "title": rec.title or notes.title,
+                        "started_at": rec.started_at,
+                        "source": "notes",
+                        "snippet": _make_snippet(notes_blob, terms),
+                    })
+            for chapter in notes.chapters:
+                ch_blob = f"{chapter.title}: {chapter.summary}".strip(": ")
+                if ch_blob and all(term in ch_blob.casefold() for term in terms):
+                    total_matches += 1
+                    if len(results) < safe_limit:
+                        results.append({
+                            "meeting_id": rec.meeting_id,
+                            "title": rec.title or notes.title,
+                            "started_at": rec.started_at,
+                            "source": "notes",
+                            "start_s": round(chapter.start_s, 3),
+                            "end_s": round(chapter.end_s, 3),
+                            "snippet": _make_snippet(ch_blob, terms),
+                        })
+        full = store.load_meeting(rec.meeting_id)
+        if full is None:
+            continue
+        for seg in full.segments:
+            low = seg.text.casefold()
+            if all(term in low for term in terms):
+                total_matches += 1
+                if len(results) < safe_limit:
+                    results.append({
+                        "meeting_id": rec.meeting_id,
+                        "title": full.title,
+                        "started_at": full.started_at,
+                        "source": "transcript",
+                        "speaker": seg.speaker,
+                        "start_s": round(seg.start_s, 3),
+                        "end_s": round(seg.end_s, 3),
+                        "snippet": _make_snippet(seg.text, terms),
+                    })
+    return {
+        "query": cleaned_query,
+        "results": results,
+        "total_matches": total_matches,
+        "has_more": total_matches > len(results),
+    }
+
+
+def tool_meeting_transcript(
+    root_dir: str,
+    meeting_id: str,
+    *,
+    start_s: Any = None,
+    end_s: Any = None,
+    speaker: str = "all",
+    max_chars: Any = DEFAULT_TRANSCRIPT_MAX_CHARS,
+    cursor: Any = 0,
+) -> dict[str, Any]:
+    """Read a meeting transcript page using cursor-based pagination."""
+    store = meetings.MeetingStore(root_dir)
+    _resolve_meeting_folder(store, meeting_id)
+    role = (speaker or "all").strip().lower()
+    if role not in MEETING_SPEAKERS:
+        raise ServiceError("speaker must be you, them, or all")
+    start_val = _parse_float_opt(start_s, name="start_s")
+    end_val = _parse_float_opt(end_s, name="end_s")
+    if start_val is not None and end_val is not None and end_val < start_val:
+        raise ServiceError("end_s must be >= start_s")
+    char_budget = _parse_int(
+        max_chars,
+        DEFAULT_TRANSCRIPT_MAX_CHARS,
+        name="max_chars",
+        minimum=1,
+    )
+    offset = _parse_int(cursor, 0, name="cursor", minimum=0)
+
+    record = store.load_meeting(meeting_id.strip())
+    if record is None:
+        raise ServiceError(f"unknown meeting: {meeting_id.strip()}")
+
+    filtered: list[meetings.MeetingSegment] = []
+    for seg in record.segments:
+        if role != "all" and seg.speaker != role:
+            continue
+        if start_val is not None and seg.end_s < start_val:
+            continue
+        if end_val is not None and seg.start_s > end_val:
+            continue
+        filtered.append(seg)
+
+    total_segments = len(filtered)
+    page_segments: list[dict[str, Any]] = []
+    lines: list[str] = []
+    used_chars = 0
+    idx = offset
+    while idx < total_segments:
+        seg = filtered[idx]
+        line = f"[{meetings.format_clock(seg.start_s)}] {seg.speaker}: {seg.text}"
+        added_chars = len(line) + (1 if lines else 0)
+        if lines and used_chars + added_chars > char_budget:
+            break
+        lines.append(line)
+        used_chars += added_chars
+        page_segments.append({
+            "speaker": seg.speaker,
+            "start_s": round(seg.start_s, 3),
+            "end_s": round(seg.end_s, 3),
+            "text": seg.text,
+        })
+        idx += 1
+
+    has_more = idx < total_segments
+    return {
+        "meeting_id": record.meeting_id,
+        "title": record.title,
+        "segments": page_segments,
+        "text": "\n".join(lines),
+        "cursor": offset,
+        "next_cursor": idx if has_more else None,
+        "total_segments": total_segments,
+        "has_more": has_more,
+    }
+
+
+def tool_meeting_notes(root_dir: str, meeting_id: str) -> dict[str, Any] | None:
+    """Return persisted notes.json for a meeting, or None if absent."""
+    store = meetings.MeetingStore(root_dir)
+    folder = _resolve_meeting_folder(store, meeting_id)
+    notes = meeting_notes.load_notes(folder)
+    if notes is None:
+        return None
+    return {
+        "title": notes.title,
+        "summary": notes.summary,
+        "writer": notes.writer,
+        "chapters": [
+            {
+                "title": ch.title,
+                "summary": ch.summary,
+                "start_s": round(ch.start_s, 3),
+                "end_s": round(ch.end_s, 3),
+            }
+            for ch in notes.chapters
+        ],
+    }
+
+
+def tool_meeting_chapters(root_dir: str, meeting_id: str) -> dict[str, Any]:
+    """Return chapters from notes.json or compute them in memory only."""
+    store = meetings.MeetingStore(root_dir)
+    folder = _resolve_meeting_folder(store, meeting_id)
+    notes = meeting_notes.load_notes(folder)
+    if notes is not None:
+        source = "persisted"
+        chapters = notes.chapters
+    else:
+        record = store.load_meeting(meeting_id.strip())
+        if record is None:
+            raise ServiceError(f"unknown meeting: {meeting_id.strip()}")
+        source = "computed"
+        chapters = meeting_notes.build_local_notes(record).chapters
+    return {
+        "meeting_id": meeting_id.strip(),
+        "source": source,
+        "chapters": [
+            {
+                "title": ch.title,
+                "summary": ch.summary,
+                "start_s": round(ch.start_s, 3),
+                "end_s": round(ch.end_s, 3),
+            }
+            for ch in chapters
+        ],
+    }
+
+
 def _result(message_id: Any, result: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": message_id, "result": result}
 
@@ -368,8 +1019,13 @@ def _error(message_id: Any, code: int, message: str) -> dict[str, Any]:
 class McpServer:
     """MCP methods over the local service; transport-agnostic for tests."""
 
-    def __init__(self, loader: Callable[[], Service] = load_service) -> None:
+    def __init__(
+        self,
+        loader: Callable[[], Service] = load_service,
+        meetings_dir_loader: Callable[[], str] = load_meetings_dir,
+    ) -> None:
         self._loader = loader
+        self._meetings_dir_loader = meetings_dir_loader
 
     def handle(self, message: dict[str, Any]) -> dict[str, Any] | None:
         """One JSON-RPC message in, one response out; notifications - None."""
@@ -406,6 +1062,7 @@ class McpServer:
         name = str(params.get("name") or "")
         arguments = params.get("arguments")
         args = arguments if isinstance(arguments, dict) else {}
+        result: dict[str, Any] | None
         try:
             if name == "vibeforma_capabilities":
                 result = tool_capabilities(self._loader())
@@ -428,6 +1085,58 @@ class McpServer:
                 if not job_id:
                     raise ServiceError("job_id is required")
                 result = tool_job_status(self._loader(), job_id)
+            elif name == "vibeforma_meetings_list":
+                result = tool_meetings_list(
+                    self._meetings_dir_loader(),
+                    limit=_parse_int(
+                        args.get("limit"),
+                        DEFAULT_MEETINGS_LIMIT,
+                        name="limit",
+                        minimum=1,
+                        maximum=MAX_MEETINGS_LIMIT,
+                    ),
+                    since=args.get("since"),
+                )
+            elif name == "vibeforma_meeting_search":
+                query = str(args.get("query") or "").strip()
+                if not query:
+                    raise ServiceError("query is required")
+                result = tool_meeting_search(
+                    self._meetings_dir_loader(),
+                    query,
+                    limit=_parse_int(
+                        args.get("limit"),
+                        DEFAULT_SEARCH_LIMIT,
+                        name="limit",
+                        minimum=1,
+                        maximum=MAX_SEARCH_LIMIT,
+                    ),
+                    since=args.get("since"),
+                    until=args.get("until"),
+                )
+            elif name == "vibeforma_meeting_transcript":
+                meeting_id = str(args.get("meeting_id") or "").strip()
+                if not meeting_id:
+                    raise ServiceError("meeting_id is required")
+                result = tool_meeting_transcript(
+                    self._meetings_dir_loader(),
+                    meeting_id,
+                    start_s=args.get("start_s"),
+                    end_s=args.get("end_s"),
+                    speaker=str(args.get("speaker") or "all"),
+                    max_chars=args.get("max_chars", DEFAULT_TRANSCRIPT_MAX_CHARS),
+                    cursor=args.get("cursor", 0),
+                )
+            elif name == "vibeforma_meeting_notes":
+                meeting_id = str(args.get("meeting_id") or "").strip()
+                if not meeting_id:
+                    raise ServiceError("meeting_id is required")
+                result = tool_meeting_notes(self._meetings_dir_loader(), meeting_id)
+            elif name == "vibeforma_meeting_chapters":
+                meeting_id = str(args.get("meeting_id") or "").strip()
+                if not meeting_id:
+                    raise ServiceError("meeting_id is required")
+                result = tool_meeting_chapters(self._meetings_dir_loader(), meeting_id)
             else:
                 raise ServiceError(f"unknown tool: {name}")
         except (ServiceError, TypeError, ValueError) as error:

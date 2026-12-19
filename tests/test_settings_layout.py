@@ -77,10 +77,10 @@ def test_layout_mode_breakpoints():
 def test_the_docstring_counts_the_sections_it_lists():
     text = _source()
     docstring = text.split('"""', 2)[1]
-    assert "ten sections" in docstring
+    assert "eleven sections" in docstring
     pane = _method(text, "_create_panes")
     title_keys = sorted(set(re.findall(r'"tabs\.[a-z]+"', pane)))
-    assert len(title_keys) == 10
+    assert len(title_keys) == 11
 
 
 def test_the_docstring_lists_each_sidebar_section_by_name():

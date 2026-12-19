@@ -102,6 +102,11 @@ def test_tools_list_names_the_three_tools(service):
         "vibeforma_capabilities",
         "vibeforma_transcribe_file",
         "vibeforma_job_status",
+        "vibeforma_meetings_list",
+        "vibeforma_meeting_search",
+        "vibeforma_meeting_transcript",
+        "vibeforma_meeting_notes",
+        "vibeforma_meeting_chapters",
     }
 
 
