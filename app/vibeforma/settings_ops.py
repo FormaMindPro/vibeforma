@@ -440,16 +440,30 @@ class SettingsOps(ServiceHost):
     def current_engine(self) -> str:
         return str(self.cfg.get("engine") or engine_catalog.DEFAULT_ENGINE)
 
+    def _external_asr_url(self) -> str:
+        return str(self.cfg.get("external_asr_url") or "").strip()
+
+    def _external_asr_label(self) -> str:
+        url = self._external_asr_url()
+        if not url:
+            return ""
+        host = url.replace("http://", "").replace("https://", "").rstrip("/")
+        if "3900" in host or "voicestudio" in host.lower():
+            return f"VoiceStudio ({host})"
+        return host
+
     def engine_choices(self) -> list[tuple[str, str, bool]]:
         """(id, label, enabled) for the tray; an unavailable one names why."""
         out: list[tuple[str, str, bool]] = []
+        ext_url = self._external_asr_url()
         for item in engine_catalog.ENGINES:
             ok, reason = engine_catalog.probe(item.id)
             if (ok and item.id == engine_catalog.WHISPER
                     and "model" in self.cfg
-                    and not str(self.cfg.get("model") or "").strip()):
-                # Whisper with no model of its own has nothing to load here:
-                # the same kind of unavailability a missing package names.
+                    and not str(self.cfg.get("model") or "").strip()
+                    and not ext_url):
+                # Whisper with no local model and no external ASR has nothing
+                # to load here: the same unavailability a missing package names.
                 ok, reason = False, "engine.not_installed"
             if (ok and item.id == engine_catalog.GIGAAM
                     and "gigaam_model" in self.cfg
@@ -459,7 +473,9 @@ class SettingsOps(ServiceHost):
                 # it, so the engine reads unavailable until a model is picked.
                 ok, reason = False, "engine.gigaam_not_installed"
             label = self.tr(item.label_key)
-            if not ok:
+            if item.id == engine_catalog.WHISPER and ext_url and ok:
+                label += " \u2014 " + self._external_asr_label()
+            elif not ok:
                 label += " \u2014 " + self.tr(reason)
             out.append((item.id, label, ok))
         return out
@@ -492,12 +508,13 @@ class SettingsOps(ServiceHost):
         memory and every holder's name.
         """
         ok, reason = engine_catalog.probe(name)
+        ext_url = self._external_asr_url()
         if (ok and name == engine_catalog.WHISPER
                 and "model" in self.cfg
-                and not str(self.cfg.get("model") or "").strip()):
-            # A GigaAM-only install has no Whisper model to switch to: the
-            # refusal names it before any load, and the config keeps the
-            # engine the service can actually serve.
+                and not str(self.cfg.get("model") or "").strip()
+                and not ext_url):
+            # A GigaAM-only install with no external ASR has no Whisper model
+            # to switch to: refuse before load and keep the serving engine.
             ok, reason = False, "engine.not_installed"
         if (ok and name == engine_catalog.GIGAAM
                 and "gigaam_model" in self.cfg
@@ -520,11 +537,11 @@ class SettingsOps(ServiceHost):
         old = self.dictation_asr
         try:
             if name == engine_catalog.WHISPER:
-                # The gate above refused an empty config model, so the slot
-                # answers with the config's Whisper: adopting the service's
-                # holder or rebuilding it, and releasing whatever model an
-                # API request left in it.
+                # Adopt the service's Whisper holder (or ExternalASREngine when
+                # local model is empty and external_asr_url is configured).
                 model = str(self.cfg.get("model") or "").strip()
+                if not model and ext_url:
+                    model = "external"
                 self.dictation_asr = self.acquire(
                     engine_catalog.WHISPER, model)
                 if not bool(self.cfg.get("http_api")):
@@ -907,3 +924,136 @@ class SettingsOps(ServiceHost):
                       "MODELS_DIR)", model_id, freed)
         self._publish_model_manager("delete", model_id, True, "")
         return {"ok": True, "code": "", "freed": freed}
+
+    # -- local Meetings controller (mic + WASAPI loopback, no bot) -----------
+    def _meeting_lock(self) -> threading.Lock:
+        lock = getattr(self, "_mtg_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._mtg_lock = lock
+        return lock
+
+    def start_meeting(self, title: str = "") -> dict[str, Any]:
+        """Start one dual-stream local meeting session if enabled and idle."""
+        import meeting_capture
+        import meetings
+
+        if not bool(self.cfg.get("meetings_enabled", False)):
+            return {"ok": False, "error": "Meetings mode is disabled in settings."}
+        with self._meeting_lock():
+            if getattr(self, "_meeting_session", None) is not None:
+                return {"ok": False, "error": "A meeting is already recording."}
+            store = meetings.MeetingStore(meetings.meetings_dir(self.cfg))
+            retention = meetings.normalize_retention(self.cfg.get("meetings_retention"))
+            store.prune_expired(retention)
+
+            def _transcribe_chunk(chunk: Any, _role: str) -> str:
+                engine = self.ensure_dictation_engine()
+                if engine is None:
+                    raise RuntimeError("No ASR engine is loaded.")
+                res = engine.transcribe(chunk, verbose=False)
+                return str(res or "").strip()
+
+            session = meetings.MeetingSession(
+                store,
+                _transcribe_chunk,
+                is_dictation_busy=lambda: self.state != STATE_IDLE,
+                title=title,
+                retention=retention,
+                save_audio=bool(self.cfg.get("meetings_save_audio", False)),
+            )
+            capture = meeting_capture.DualMeetingCapture(
+                session.push_chunk,
+                input_device=self.cfg.get("input_device") or None,
+                log=self.log,
+            )
+            session.start()
+            try:
+                capture.start()
+            except Exception as exc:  # noqa: BLE001 - report mic failure cleanly
+                session.stop(timeout_s=2.0)
+                return {"ok": False, "error": str(exc)}
+            self._meeting_session = session
+            self._meeting_capture = capture
+            cap_status = capture.status()
+            return {
+                "ok": True,
+                "meeting_id": session.record.meeting_id,
+                "folder": session.record.folder,
+                "them_error": str(cap_status.get("them_error") or ""),
+            }
+
+    def stop_meeting(self) -> dict[str, Any]:
+        """Stop the active meeting, flush transcript, and generate notes."""
+        import meeting_notes
+
+        with self._meeting_lock():
+            session = getattr(self, "_meeting_session", None)
+            capture = getattr(self, "_meeting_capture", None)
+            self._meeting_session = None
+            self._meeting_capture = None
+        if session is None:
+            return {"ok": True, "meeting_id": ""}
+        if capture is not None:
+            with contextlib.suppress(Exception):
+                capture.stop()
+        record = session.stop(timeout_s=15.0)
+        if record is not None and record.segments:
+            writer = str(self.cfg.get("meetings_writer") or "local").strip().lower()
+            if writer != "off":
+                with contextlib.suppress(Exception):
+                    local = meeting_notes.build_local_notes(record)
+                    notes = (
+                        meeting_notes.summarize_with_opencode(
+                            record, self.cfg, local_fallback=local
+                        )
+                        if writer == "opencode" or self.cfg.get("meetings_llm_enabled", False)
+                        else local
+                    )
+                    meeting_notes.save_notes(record.folder, notes)
+        return {
+            "ok": True,
+            "meeting_id": record.meeting_id if record is not None else "",
+            "segments_written": session.segments_written,
+            "dropped_chunks": session.dropped_chunks,
+            "error": session.last_error,
+        }
+
+    def pause_meeting(self) -> dict[str, Any]:
+        """Pause the active meeting and release audio devices for dictation."""
+        with self._meeting_lock():
+            session = getattr(self, "_meeting_session", None)
+            capture = getattr(self, "_meeting_capture", None)
+        if session is None or capture is None:
+            return {"ok": False, "error": "No active meeting."}
+        capture.pause()
+        session.state = "paused"
+        return {"ok": True, "meeting_id": session.record.meeting_id, "paused": True}
+
+    def resume_meeting(self) -> dict[str, Any]:
+        """Resume a paused meeting into the exact same folder and transcript."""
+        with self._meeting_lock():
+            session = getattr(self, "_meeting_session", None)
+            capture = getattr(self, "_meeting_capture", None)
+        if session is None or capture is None:
+            return {"ok": False, "error": "No active meeting."}
+        try:
+            capture.resume()
+        except Exception as exc:  # noqa: BLE001 - report mic error honestly
+            return {"ok": False, "error": str(exc)}
+        session.state = "recording"
+        return {"ok": True, "meeting_id": session.record.meeting_id, "paused": False}
+
+    def meeting_status(self) -> dict[str, Any]:
+        """Snapshot of the active meeting session and capture streams."""
+        with self._meeting_lock():
+            session = getattr(self, "_meeting_session", None)
+            capture = getattr(self, "_meeting_capture", None)
+        if session is None:
+            return {"active": False, "paused": False, "elapsed_s": 0.0}
+        data = dict(session.status())
+        data["active"] = True
+        data["title"] = session.record.title
+        if capture is not None:
+            data.update(capture.status())
+        return data

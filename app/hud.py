@@ -74,7 +74,7 @@ VAD_SPEECH_P = 0.5
 VAD_LIT = "#3FA34D"     # the bar's green: the mic is carrying speech
 VAD_OFF = "#3A4048"     # the row's grey: silence, or no take running
 
-W = 416
+W = 444
 BASE_TEXT_LINES = 4
 DRAFT_MIN_LINES = 6   # a draft is read and edited, not glanced at: never a tiny panel
 MAX_TEXT_LINES = 12
@@ -537,6 +537,25 @@ class Hud:
         self.shot_btn.bind("<Button-1>", lambda e: self._on_annotate())
         self.shot_btn.bind("<Enter>", lambda e: self._paint_shot_icon("#FFFFFF"))
         self.shot_btn.bind("<Leave>", lambda e: self._paint_shot_icon(self._shot_color))
+        # Crisp DPI-scaled vector two-bubble Meetings toggle icon.
+        self._meet_color = FG
+        self._meeting_hud = None
+        self.meet_btn = tk.Canvas(
+            top, width=pen_s, height=pen_s, bg=BG,
+            highlightthickness=0, cursor="hand2",
+        )
+        self.meet_btn.create_oval(
+            p(2.5), p(4.5), p(12.0), p(13.0),
+            fill="", outline=FG, width=max(1.3, p(1.4)), tags=("meet_icon",),
+        )
+        self.meet_btn.create_oval(
+            p(9.0), p(7.5), p(17.8), p(15.5),
+            fill="", outline=FG, width=max(1.3, p(1.4)), tags=("meet_icon",),
+        )
+        self.meet_btn.pack(side="left", padx=(px(4), 0))
+        self.meet_btn.bind("<Button-1>", lambda e: self._open_meeting_hud())
+        self.meet_btn.bind("<Enter>", lambda e: self._paint_meet_icon("#FFFFFF"))
+        self.meet_btn.bind("<Leave>", lambda e: self._paint_meet_icon(self._meet_color))
         self.dot = tk.Canvas(top, width=px(14), height=px(14), bg=BG,
                              highlightthickness=0)
         self.dot.pack(side="left", padx=(px(6), px(4)))
@@ -892,6 +911,32 @@ class Hud:
         with contextlib.suppress(Exception):
             self.shot_btn.itemconfigure("pen_outline", outline=color)
             self.shot_btn.itemconfigure("pen_line", fill=color)
+
+    def _paint_meet_icon(self, color):
+        with contextlib.suppress(Exception):
+            self.meet_btn.itemconfigure("meet_icon", outline=color)
+
+    def _open_meeting_hud(self):
+        """Switch from landscape Dictation HUD to portrait Meetings HUD."""
+        if self._meeting_hud is None:
+            import meeting_hud
+
+            self._meeting_hud = meeting_hud.MeetingHud(
+                self.root,
+                self.svc,
+                self.log,
+                on_switch_dictation=self._return_from_meeting_hud,
+                on_open_settings=self._open_settings,
+            )
+        with contextlib.suppress(Exception):
+            self.root.withdraw()
+        self._meeting_hud.show()
+
+    def _return_from_meeting_hud(self):
+        """Restore landscape Dictation HUD after Meetings paused itself."""
+        with contextlib.suppress(Exception):
+            self.root.deiconify()
+            self.root.lift()
 
     def _sync_mic(self, key):
         if key == "recording":
@@ -1501,6 +1546,16 @@ class Hud:
                                fg=color)
             self._sync_update_button(install)
             self._sync_mic(key)
+            if hasattr(self, "meet_btn"):
+                m_getter = getattr(self.svc, "meeting_status", None)
+                m_st = m_getter() if callable(m_getter) else {}
+                if m_st.get("active") and m_st.get("paused"):
+                    self._meet_color = STATE_COLORS["loading"]
+                elif m_st.get("active"):
+                    self._meet_color = STATE_COLORS["recording"]
+                else:
+                    self._meet_color = FG
+                self._paint_meet_icon(self._meet_color)
             if key == "processing":
                 if self._prog is None or self._prog_closing:
                     self._start_progress()

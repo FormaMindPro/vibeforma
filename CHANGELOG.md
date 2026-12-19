@@ -1,3 +1,36 @@
+## 0.6.6 — 2026-12-19
+
+### Added
+- **Live dual-stream Meetings capture (`app/meeting_capture.py`).** Captures
+  microphone (`You`) and default output loopback (`Them`) simultaneously on one
+  monotonic clock using `config.find_input_device()` + `audio.capture_plans()`,
+  energy-based utterance chunking, automatic loopback reconnect, and clean
+  `pause()` / `resume()` so dictation always gets the microphone unobstructed.
+- **Portrait floating Meetings HUD (`app/meeting_hud.py`).** Borderless rounded
+  topmost panel (`348x560`) matching the Dictation HUD with pill buttons, slim
+  dark scrollbar, auto-sized dual audio meters, titled input, live segment
+  search with highlighting, saved meeting picker, and `MD`/`SRT`/`Notes`/`Folder`
+  actions. Toggle directly from the new vector icon in `app/hud.py` (switching
+  back to Dictation auto-pauses active recording).
+- **Meetings Settings tab (`app/meetings_ui.py`).** Setup card when disabled,
+  live start/stop, transcript viewer, Markdown/SRT/VTT exports, retention policy
+  (`24h`/`7d`/`30d`/`forever`), notes writer selector (`local`/`opencode`/`off`),
+  and opt-in raw WAV recording.
+- **Settings UX polish (`app/settings_window.py`).** Global `Ctrl+K` quick-jump
+  bar with clickable hits, collapsed setup card for disabled OpenCode cleanup,
+  and an Output transform live preview (`dictionary -> rules -> snippets ->
+  cleanup -> opencode`).
+
+### Fixed
+- **VoiceStudio Whisper slot selection (`app/vibeforma/settings_ops.py`).**
+  Configuring `external_asr_url` now keeps the Whisper engine slot enabled even
+  when local `model` is empty, labels it `Whisper - VoiceStudio (<host>)`,
+  shares the `"external"` slot key with `ensure_dictation_engine()`, and adds a
+  status banner + Connection shortcut inside Model & language.
+- **Clipped button label in Connection tab.** Switched `Copy AI setup` and
+  adjacent buttons to content-based padding so localized Cyrillic labels never
+  clip against button edges.
+
 ## 0.6.5 — 2026-12-19
 
 ### Added

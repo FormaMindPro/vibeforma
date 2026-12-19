@@ -23,6 +23,7 @@ import engine_catalog
 import external_asr
 import history
 import i18n
+import meetings_ui
 import model_catalog
 import model_folders
 import model_store
@@ -32,6 +33,8 @@ import snippets
 import snippets_ui
 import stats_ui
 import system_recording
+import textclean
+import textrules
 import update_control
 import window_layout
 import winfx
@@ -513,6 +516,8 @@ class SettingsWindow:
             self.win, frames["snippets"], self._px, self.tr, self.cfg,
             self._set_snippets)
         self._build_history_tab(frames["history"])
+        self._meetings_ui = meetings_ui.build_meetings_tab(
+            frames["meetings"], self.svc, self.cfg, self.tr, self._px)
         self._refresh_stats = stats_ui.build_stats_tab(
             frames["stats"], self.tr, self._px,
             getattr(self.svc, "stats", None))
@@ -525,6 +530,8 @@ class SettingsWindow:
 
         self.win.bind("<Control-f>", lambda _e: self._focus_search())
         self.win.bind("<Control-F>", lambda _e: self._focus_search())
+        self.win.bind("<Control-k>", lambda _e: self._focus_search(global_jump=True))
+        self.win.bind("<Control-K>", lambda _e: self._focus_search(global_jump=True))
         self.win.bind("<Control-s>", lambda _e: self._save())
         self.win.bind("<Escape>", lambda _e: self.win.destroy())
         self.win.bind("<Configure>", self._on_win_resize, add="+")
@@ -667,8 +674,10 @@ class SettingsWindow:
             highlightbackground="#3A4048", highlightcolor=ACCENT)
         entry.pack(side="left", padx=(self._px(10), 0), ipady=self._px(2))
         entry.bind("<Return>", lambda _e: self._search())
-        tk.Label(row, text="Ctrl+F", font=("Segoe UI", 8), fg="#5D6572",
+        self.v_search.trace_add("write", lambda *_a: self._update_search_results())
+        tk.Label(row, text="Ctrl+K / Ctrl+F", font=("Segoe UI", 8), fg="#5D6572",
                  bg=BG).pack(side="right")
+        self._search_results_bar = tk.Frame(self.win, bg=SIDE_BG)
 
     def _create_panes(self):
         main = self._main = tk.Frame(self.win, bg=BG)
@@ -690,6 +699,7 @@ class SettingsWindow:
                 ("model", "tabs.model"),
                 ("dictionary", "tabs.dictionary"),
                 ("snippets", "tabs.snippets"), ("history", "tabs.history"),
+                ("meetings", "tabs.meetings"),
                 ("stats", "tabs.stats"),
                 ("look", "tabs.look"), ("connect", "tabs.connect"),
                 ("system", "tabs.system")):
@@ -702,11 +712,11 @@ class SettingsWindow:
         for key, _title in (
                 ("record", None), ("keys", None), ("model", None),
                 ("dictionary", None), ("snippets", None),
-                ("history", None), ("stats", None),
+                ("history", None), ("meetings", None), ("stats", None),
                 ("look", None), ("connect", None), ("system", None)):
-            if key in ("history", "stats"):
-                # The history and stats tables fill the pane; the page
-                # itself must not scroll.
+            if key in ("history", "meetings", "stats"):
+                # The history, meetings and stats layouts fill the pane;
+                # the page itself must not scroll.
                 pane = _FillPane(content, self._px)
             else:
                 pane = _ScrollPane(
@@ -813,6 +823,8 @@ class SettingsWindow:
         self._shown = key
         if key == "stats" and getattr(self, "_refresh_stats", None):
             self._refresh_stats()
+        if key == "meetings" and getattr(self, "_meetings_ui", None):
+            self._meetings_ui["refresh"]()
         self._paint_nav(key)
 
     # -- row helpers -------------------------------------------------------
@@ -1723,6 +1735,26 @@ class SettingsWindow:
             self.engine_buttons[engine_id] = button
         self._full(f, self.engine_box)
         self._note(f, self.tr("settings.note_engine"))
+        ext_bar = tk.Frame(f, bg=FIELD_BG)
+        ext_url = str(self.cfg.get("external_asr_url") or "").strip()
+        ext_msg = (
+            self.tr("settings.voicestudio_slot_active", url=ext_url)
+            if ext_url
+            else self.tr("settings.voicestudio_slot_hint")
+        )
+        tk.Label(
+            ext_bar, text=ext_msg, font=("Segoe UI", 9),
+            fg="#9FE0A8" if ext_url else DIM, bg=FIELD_BG,
+            anchor="w", justify="left", wraplength=self._px(390),
+        ).pack(side="left", fill="x", expand=True, padx=(self._px(10), self._px(6)),
+               pady=self._px(6))
+        tk.Button(
+            ext_bar, text=self.tr("settings.open_connect_btn"),
+            command=lambda: self._show("connect"),
+            bg="#22262E", fg=FG, relief="flat", activebackground="#2A2F38",
+            cursor="hand2", padx=self._px(8), pady=self._px(2),
+        ).pack(side="right", padx=(0, self._px(8)), pady=self._px(6))
+        self._full(f, ext_bar)
         self._engine_drawn = self._engine_code()
 
     def _on_engine_pick(self):
@@ -1790,6 +1822,16 @@ class SettingsWindow:
         folders a person may add, so one engine never shows two choosers.
         """
         c = self.cfg
+        ext_url = str(c.get("external_asr_url") or "").strip()
+        if ext_url:
+            vs_box = tk.Frame(f, bg=FIELD_BG)
+            tk.Label(
+                vs_box,
+                text=self.tr("settings.voicestudio_slot_active", url=ext_url),
+                font=("Segoe UI", 9, "bold"), fg="#9FE0A8", bg=FIELD_BG,
+                anchor="w", justify="left", wraplength=self._px(500),
+            ).pack(fill="x", padx=self._px(12), pady=self._px(8))
+            self._full(f, vs_box)
         self._head(f, self.tr("model.g"))
         self.v_model = tk.StringVar(
             value=str(c.get("model", DEFAULT_MODEL) or ""))
@@ -2698,13 +2740,15 @@ class SettingsWindow:
              lambda: self._copy_api(str(self.cfg.get("http_token") or ""))),
         ):
             button = tk.Button(f, text=self.tr(text_key), command=action,
-                               width=24, bg="#22262E", fg=FG, relief="flat",
+                               padx=self._px(14), pady=self._px(4),
+                               bg="#22262E", fg=FG, relief="flat",
                                activebackground="#2A2F38", cursor="hand2")
             self._full(f, button)
         self._ai_copy_button = tk.Button(
             f, text=self.tr("settings.copy_ai"),
             command=lambda: self._copy_api(self._ai_instruction()),
-            width=28, bg=ACCENT, fg="white", relief="flat",
+            padx=self._px(16), pady=self._px(6),
+            bg=ACCENT, fg="white", relief="flat",
             activebackground="#1B6EC2", activeforeground="white",
             font=("Segoe UI", 10, "bold"), cursor="hand2")
         self._full(f, self._ai_copy_button)
@@ -2760,6 +2804,38 @@ class SettingsWindow:
             value=bool(c.get("opencode_enabled", False)))
         self._bind(f, self.v_opencode_enabled,
                    self.tr("settings.opencode_enabled"))
+        self._oc_setup_card = tk.Frame(f, bg=FIELD_BG)
+        tk.Label(
+            self._oc_setup_card, text=self.tr("settings.opencode_setup_title"),
+            font=("Segoe UI", 10, "bold"), fg=FG, bg=FIELD_BG, anchor="w",
+        ).pack(fill="x", padx=self._px(12), pady=(self._px(10), self._px(2)))
+        tk.Label(
+            self._oc_setup_card, text=self.tr("settings.opencode_setup_body"),
+            font=("Segoe UI", 9), fg=DIM, bg=FIELD_BG, anchor="w",
+            justify="left", wraplength=self._px(520),
+        ).pack(fill="x", padx=self._px(12), pady=(0, self._px(8)))
+        tk.Button(
+            self._oc_setup_card, text=self.tr("settings.opencode_enable_btn"),
+            command=lambda: self.v_opencode_enabled.set(True),
+            bg=ACCENT, fg="white", relief="flat", activebackground="#1B6EC2",
+            activeforeground="white", font=("Segoe UI", 9, "bold"),
+            cursor="hand2", padx=self._px(12), pady=self._px(4),
+        ).pack(anchor="w", padx=self._px(12), pady=(0, self._px(10)))
+        self._full(f, self._oc_setup_card)
+
+        oc_body = self._oc_body = tk.Frame(f, bg=BG)
+        self._full(f, oc_body)
+        self._frame_key[oc_body] = "connect"
+        self.rows[oc_body] = 0
+        oc_body.columnconfigure(0, weight=1)
+
+        def make_oc_entry(var, width=36, show=""):
+            opts = {"textvariable": var, "width": width, "bg": FIELD_BG,
+                    "fg": FG, "insertbackground": FG, "relief": "flat"}
+            if show:
+                opts["show"] = show
+            return tk.Entry(oc_body, **opts)
+
         self.v_opencode_model = tk.StringVar(
             value=str(c.get("opencode_model") or ""))
         self.v_opencode_timeout = tk.IntVar(
@@ -2776,42 +2852,78 @@ class SettingsWindow:
             value=bool(c.get("opencode_voice_rewrite", True)))
         self.v_opencode_style_file = tk.StringVar(
             value=str(c.get("opencode_style_file") or ""))
-        self._row(f, self.tr("settings.opencode_model"),
-                  make_entry(self.v_opencode_model))
+        self._row(oc_body, self.tr("settings.opencode_model"),
+                  make_oc_entry(self.v_opencode_model))
         mode_menu = ttk.Combobox(
-            f, textvariable=self.v_opencode_mode,
+            oc_body, textvariable=self.v_opencode_mode,
             values=("cleanup", "agent_prompt"), state="readonly", width=18,
         )
-        self._row(f, self.tr("settings.opencode_mode"), mode_menu)
-        self._row(f, self.tr("settings.opencode_min_words"),
-                  tk.Spinbox(f, from_=0, to=50,
+        self._row(oc_body, self.tr("settings.opencode_mode"), mode_menu)
+        self._row(oc_body, self.tr("settings.opencode_min_words"),
+                  tk.Spinbox(oc_body, from_=0, to=50,
                              textvariable=self.v_opencode_min_words,
                              width=6, bg=FIELD_BG, fg=FG,
                              buttonbackground=FIELD_BG, relief="flat",
                              insertbackground=FG))
-        self._bind(f, self.v_opencode_voice_rw,
+        self._bind(oc_body, self.v_opencode_voice_rw,
                    self.tr("settings.opencode_voice_rewrite"))
-        self._row(f, self.tr("settings.opencode_style_file"),
-                  make_entry(self.v_opencode_style_file))
-        self._row(f, self.tr("settings.opencode_timeout"),
-                  tk.Spinbox(f, from_=1, to=30,
+        self._row(oc_body, self.tr("settings.opencode_style_file"),
+                  make_oc_entry(self.v_opencode_style_file))
+        self._row(oc_body, self.tr("settings.opencode_timeout"),
+                  tk.Spinbox(oc_body, from_=1, to=30,
                              textvariable=self.v_opencode_timeout,
                              width=6, bg=FIELD_BG, fg=FG,
                              buttonbackground=FIELD_BG, relief="flat",
                              insertbackground=FG))
-        self._bind(f, self.v_opencode_vocab,
+        self._bind(oc_body, self.v_opencode_vocab,
                    self.tr("settings.opencode_vocab"))
-        self._row(f, self.tr("settings.opencode_prompt"),
-                  make_entry(self.v_opencode_prompt))
+        self._row(oc_body, self.tr("settings.opencode_prompt"),
+                  make_oc_entry(self.v_opencode_prompt))
         oc_check = tk.Button(
-            f, text=self.tr("settings.check_opencode"),
-            command=self._check_opencode, width=24, bg="#22262E", fg=FG,
-            relief="flat", activebackground="#2A2F38", cursor="hand2")
-        self._full(f, oc_check)
+            oc_body, text=self.tr("settings.check_opencode"),
+            command=self._check_opencode, padx=self._px(14), pady=self._px(4),
+            bg="#22262E", fg=FG, relief="flat", activebackground="#2A2F38",
+            cursor="hand2")
+        self._full(oc_body, oc_check)
         self.opencode_status = tk.Label(
-            f, text="", font=("Segoe UI", 9), fg=DIM, bg=BG,
+            oc_body, text="", font=("Segoe UI", 9), fg=DIM, bg=BG,
             anchor="w", justify="left", wraplength=self._px(540))
-        self._full(f, self.opencode_status)
+        self._full(oc_body, self.opencode_status)
+
+        def _sync_oc_card(*_args):
+            with contextlib.suppress(tk.TclError):
+                if self.v_opencode_enabled.get():
+                    self._oc_setup_card.grid_remove()
+                    self._oc_body.grid()
+                else:
+                    self._oc_body.grid_remove()
+                    self._oc_setup_card.grid()
+
+        self.v_opencode_enabled.trace_add("write", _sync_oc_card)
+        _sync_oc_card()
+
+        # -- Output transform live preview -----------------------------------
+        self._head(f, self.tr("settings.g_output_preview"))
+        self._note(f, self.tr("settings.note_output_preview"))
+        self.v_preview_in = tk.StringVar(value="")
+        prev_bar = tk.Frame(f, bg=BG)
+        tk.Entry(
+            prev_bar, textvariable=self.v_preview_in, width=42, bg=FIELD_BG,
+            fg=FG, insertbackground=FG, relief="flat",
+        ).pack(side="left", fill="x", expand=True, ipady=self._px(2), padx=(0, self._px(8)))
+        tk.Button(
+            prev_bar, text=self.tr("settings.output_preview_run"),
+            command=self._run_output_preview, bg="#22262E", fg=FG,
+            relief="flat", activebackground="#2A2F38", cursor="hand2",
+            padx=self._px(10),
+        ).pack(side="right")
+        self._full(f, prev_bar)
+        self.output_preview_lbl = tk.Label(
+            f, text="", font=("Segoe UI", 9), fg="#9FE0A8", bg=FIELD_BG,
+            anchor="w", justify="left", wraplength=self._px(540),
+            padx=self._px(10), pady=self._px(6),
+        )
+        self._full(f, self.output_preview_lbl)
 
         # -- Pointer & screenshot annotation dictation -----------------------
         self._head(f, self.tr("settings.g_annotate"))
@@ -3108,12 +3220,110 @@ class SettingsWindow:
         self._show(key)
 
     # -- search, reset, inline model progress --------------------------------
-    def _focus_search(self):
-        """Ctrl+F: the table search on History, the settings search elsewhere."""
-        if self._shown == "history" and hasattr(self, "his_search"):
+    def _focus_search(self, global_jump=False):
+        """Ctrl+K: always global quick-jump; Ctrl+F: History table or global."""
+        if not global_jump and self._shown == "history" and hasattr(self, "his_search"):
             self.his_search.focus_set()
         else:
             self.search_entry.focus_set()
+            self.search_entry.select_range(0, "end")
+
+    def _update_search_results(self):
+        bar = getattr(self, "_search_results_bar", None)
+        if bar is None:
+            return
+        with contextlib.suppress(tk.TclError):
+            for child in bar.winfo_children():
+                child.destroy()
+            query = self.v_search.get().strip().casefold()
+            if not query:
+                bar.pack_forget()
+                return
+            hits = []
+            seen = set()
+            for text, key, label, fg in self._search_index:
+                if query in text.casefold():
+                    sig = (key, text)
+                    if sig in seen:
+                        continue
+                    seen.add(sig)
+                    hits.append((text, key, label, fg))
+                    if len(hits) >= 5:
+                        break
+            if not hits:
+                bar.pack_forget()
+                return
+            for text, key, label, fg in hits:
+                short = text if len(text) <= 44 else text[:43] + "\u2026"
+                tk.Button(
+                    bar, text=f"{short}",
+                    command=lambda k=key, lbl=label, c=fg: self._jump_hit(k, lbl, c),
+                    bg=FIELD_BG, fg=FG, relief="flat", activebackground=ACCENT,
+                    activeforeground="white", font=("Segoe UI", 8),
+                    padx=self._px(8), pady=self._px(2), cursor="hand2",
+                ).pack(side="left", padx=(self._px(6), 0), pady=self._px(4))
+            bar.pack(fill="x", padx=self._px(18), pady=(0, self._px(4)), before=self._main)
+
+    def _jump_hit(self, key, label, fg):
+        self._show(key)
+        if label is not None:
+            self._flash(label, fg)
+        bar = getattr(self, "_search_results_bar", None)
+        if bar is not None:
+            with contextlib.suppress(tk.TclError):
+                bar.pack_forget()
+
+    def _run_output_preview(self):
+        raw = self.v_preview_in.get().strip()
+        if not raw:
+            return
+        tmp_cfg = dict(self.cfg)
+        if hasattr(self, "v_opencode_enabled"):
+            tmp_cfg["opencode_enabled"] = bool(self.v_opencode_enabled.get())
+            tmp_cfg["opencode_model"] = self.v_opencode_model.get().strip()
+            tmp_cfg["opencode_mode"] = self.v_opencode_mode.get().strip() or "cleanup"
+            tmp_cfg["opencode_voice_rewrite"] = bool(self.v_opencode_voice_rw.get())
+            tmp_cfg["opencode_style_file"] = self.v_opencode_style_file.get().strip()
+            tmp_cfg["opencode_prompt"] = self.v_opencode_prompt.get().strip()
+            with contextlib.suppress(tk.TclError, ValueError):
+                tmp_cfg["opencode_min_words"] = max(0, min(50, int(self.v_opencode_min_words.get())))
+        self.output_preview_lbl.configure(text=self.tr("settings.checking"), fg=DIM)
+
+        def _worker():
+            text = raw
+            stages = []
+            text, hits = dictionary.apply(text, self.cfg.get("dictionary") or [])
+            if hits:
+                stages.append(f"dictionary({hits})")
+            text, hits = textrules.apply(text, self.cfg)
+            if hits:
+                stages.append(f"rules({hits})")
+            text, hits = snippets.apply(text, self.cfg.get("snippets") or [])
+            if hits:
+                stages.append(f"snippets({hits})")
+            text, hits = textclean.apply(text, self.cfg)
+            if hits:
+                stages.append(f"cleanup({hits})")
+            if tmp_cfg.get("opencode_enabled"):
+                text, changed = opencode_client.rewrite_dictation(text, tmp_cfg)
+                if changed:
+                    stages.append("opencode")
+            stage_line = (
+                self.tr("settings.output_preview_stages", stages=" -> ".join(stages))
+                if stages
+                else self.tr("settings.output_preview_none")
+            )
+            display = f"{text}\n{stage_line}"
+
+            def _apply():
+                with contextlib.suppress(tk.TclError):
+                    if self.win.winfo_exists():
+                        self.output_preview_lbl.configure(
+                            text=display, fg="#9FE0A8" if stages else DIM)
+
+            self.win.after(0, _apply)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _search(self):
         """Jump to the first setting whose label contains the query."""

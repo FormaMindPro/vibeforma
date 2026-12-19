@@ -8,7 +8,7 @@ from typing import Any
 import dictionary
 import snippets
 
-VERSION = "0.6.5"
+VERSION = "0.6.6"
 
 SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
 # The service folder holds run.cmd and main.py both in a source checkout
@@ -159,6 +159,8 @@ DEFAULTS = {
     "meetings_dir": "",                 # empty = Documents\VibeForma\Meetings
     "meetings_retention": "7d",         # 24h | 7d | 30d | forever
     "meetings_save_audio": False,       # keep raw you.wav / them.wav (opt-in)
+    "meetings_writer": "local",         # local | opencode | off
+    "meetings_llm_enabled": False,      # legacy mirror for writer == "opencode"
     "history": False,                   # keep a local dictation history (opt-in)
     "history_app": False,               # remember the target app in the history
     "history_audio": False,             # keep the WAV of each dictation (opt-in)

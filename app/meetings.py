@@ -396,6 +396,7 @@ class MeetingSession:
         transcribe_fn: Callable[[Any, str], str],
         *,
         is_dictation_busy: Callable[[], bool] | None = None,
+        on_segment: Callable[[MeetingSegment], None] | None = None,
         title: str = "",
         retention: str = DEFAULT_RETENTION,
         save_audio: bool = False,
@@ -404,6 +405,7 @@ class MeetingSession:
         self.store = store
         self._transcribe_fn = transcribe_fn
         self._is_dictation_busy = is_dictation_busy or (lambda: False)
+        self._on_segment = on_segment
         self._poll_interval_s = max(0.01, float(poll_interval_s))
         self.save_audio = bool(save_audio)
         self.record = store.create_meeting(
@@ -509,7 +511,10 @@ class MeetingSession:
                 self.last_error = str(exc)
                 continue
             if text:
-                self.store.append_segment(
+                seg = self.store.append_segment(
                     self.record.meeting_id, role, start_s, end_s, text
                 )
                 self.segments_written += 1
+                if seg is not None and self._on_segment is not None:
+                    with contextlib.suppress(Exception):
+                        self._on_segment(seg)
