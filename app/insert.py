@@ -26,29 +26,61 @@ CF_UNICODETEXT = 13    # the text format pyperclip pastes and copies back
 GMEM_MOVEABLE = 0x0002
 VK_V = 0x56
 
+# Cache Win32 DLL handles and function signatures once at import time on
+# win32 to avoid repeated lookups and concurrent argtypes/restype mutation.
+_ctypes: Any = None
+_wintypes: Any = None
+_USER32: Any = None
+_KERNEL32: Any = None
+if sys.platform == "win32":
+    import ctypes as _ctypes_mod
+    from ctypes import wintypes as _wintypes_mod
+
+    _ctypes = _ctypes_mod
+    _wintypes = _wintypes_mod
+    _USER32 = _ctypes.windll.user32
+    _KERNEL32 = _ctypes.windll.kernel32
+    _KERNEL32.GlobalAlloc.argtypes = [_ctypes.c_uint, _ctypes.c_size_t]
+    _KERNEL32.GlobalAlloc.restype = _ctypes.c_void_p
+    _KERNEL32.GlobalLock.argtypes = [_ctypes.c_void_p]
+    _KERNEL32.GlobalLock.restype = _ctypes.c_void_p
+    _KERNEL32.GlobalUnlock.argtypes = [_ctypes.c_void_p]
+    _KERNEL32.GlobalUnlock.restype = _ctypes.c_int
+    _KERNEL32.GlobalFree.argtypes = [_ctypes.c_void_p]
+    _KERNEL32.OpenProcess.restype = _ctypes.c_void_p
+    _KERNEL32.OpenProcess.argtypes = [
+        _wintypes.DWORD, _wintypes.BOOL, _wintypes.DWORD]
+    _KERNEL32.QueryFullProcessImageNameW.argtypes = [
+        _ctypes.c_void_p, _wintypes.DWORD, _ctypes.c_wchar_p,
+        _ctypes.POINTER(_wintypes.DWORD)]
+    _KERNEL32.CloseHandle.argtypes = [_ctypes.c_void_p]
+    _USER32.OpenClipboard.argtypes = [_ctypes.c_void_p]
+    _USER32.OpenClipboard.restype = _ctypes.c_int
+    _USER32.EmptyClipboard.restype = _ctypes.c_int
+    _USER32.SetClipboardData.argtypes = [_ctypes.c_uint, _ctypes.c_void_p]
+    _USER32.SetClipboardData.restype = _ctypes.c_void_p
+    _USER32.CloseClipboard.argtypes = []
+    _USER32.CloseClipboard.restype = _ctypes.c_int
+    _USER32.RegisterClipboardFormatW.restype = _ctypes.c_uint
+    _USER32.RegisterClipboardFormatW.argtypes = [_ctypes.c_wchar_p]
+    _USER32.GetClipboardSequenceNumber.restype = _ctypes.c_uint
+    _USER32.IsClipboardFormatAvailable.argtypes = [_ctypes.c_uint]
+    _USER32.CountClipboardFormats.restype = _ctypes.c_int
+    _USER32.GetAsyncKeyState.argtypes = [_ctypes.c_int]
+    _USER32.GetAsyncKeyState.restype = _ctypes.c_short
+    _USER32.GetWindowTextW.argtypes = [
+        _ctypes.c_void_p, _ctypes.c_wchar_p, _ctypes.c_int]
+    _USER32.GetWindowThreadProcessId.argtypes = [
+        _ctypes.c_void_p, _ctypes.POINTER(_ctypes.c_ulong)]
+
 
 def copy_image_dib(dib_bytes: bytes, log: logging.Logger | None = None) -> bool:
     """Copy raw Windows ``CF_DIB`` bytes onto the clipboard (no temp files)."""
-    if sys.platform != "win32" or not dib_bytes:
+    if sys.platform != "win32" or not dib_bytes or _USER32 is None or _KERNEL32 is None:
         return False
     try:
-        import ctypes
-
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
-        kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
-        kernel32.GlobalAlloc.restype = ctypes.c_void_p
-        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
-        kernel32.GlobalLock.restype = ctypes.c_void_p
-        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
-        kernel32.GlobalUnlock.restype = ctypes.c_int
-        kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
-        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
-        user32.OpenClipboard.restype = ctypes.c_int
-        user32.EmptyClipboard.restype = ctypes.c_int
-        user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
-        user32.SetClipboardData.restype = ctypes.c_void_p
-        user32.CloseClipboard.restype = ctypes.c_int
+        user32 = _USER32
+        kernel32 = _KERNEL32
 
         hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(dib_bytes))
         if not hmem:
@@ -58,7 +90,7 @@ def copy_image_dib(dib_bytes: bytes, log: logging.Logger | None = None) -> bool:
             kernel32.GlobalFree(hmem)
             return False
         try:
-            ctypes.memmove(ptr, dib_bytes, len(dib_bytes))
+            _ctypes.memmove(ptr, dib_bytes, len(dib_bytes))
         finally:
             kernel32.GlobalUnlock(hmem)
 
@@ -272,16 +304,12 @@ def window_title(hwnd: int | None) -> str:
     The window is named by the address captured at recording start, so a
     dead handle or a window on another desktop yields "" and never raises.
     """
-    if not hwnd:
+    if not hwnd or _USER32 is None:
         return ""
     try:
-        import ctypes
-        user32 = ctypes.windll.user32
-        user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p,
-                                          ctypes.c_int]
-        buf = ctypes.create_unicode_buffer(256)
-        user32.GetWindowTextW(ctypes.c_void_p(hwnd), buf, 256)
-        return buf.value.strip()
+        buf = _ctypes.create_unicode_buffer(256)
+        _USER32.GetWindowTextW(_ctypes.c_void_p(hwnd), buf, 256)
+        return str(buf.value).strip()
     except Exception:  # noqa: BLE001 - a foreign or closed window is unnamed
         return ""
 
@@ -300,14 +328,12 @@ def get_foreground_hwnd() -> int | None:
 
 def window_process_id(hwnd: int | None) -> int:
     """Process id that owns the window; 0 when it cannot be read."""
+    if _USER32 is None:
+        return 0
     try:
-        import ctypes
-        user32 = ctypes.windll.user32
-        user32.GetWindowThreadProcessId.argtypes = [
-            ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
-        pid = ctypes.c_ulong()
-        user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd),
-                                        ctypes.byref(pid))
+        pid = _ctypes.c_ulong()
+        _USER32.GetWindowThreadProcessId(_ctypes.c_void_p(hwnd),
+                                         _ctypes.byref(pid))
         return int(pid.value)
     except (AttributeError, OSError, TypeError, ValueError):
         return 0
@@ -321,31 +347,21 @@ def window_process_name(hwnd: int | None) -> str:
     a protected or elevated window may refuse and yields "".
     """
     pid = window_process_id(hwnd)
-    if not pid:
+    if not pid or _KERNEL32 is None:
         return ""
     try:
-        import ctypes
-        from ctypes import wintypes
-        kernel32 = ctypes.windll.kernel32
-        kernel32.OpenProcess.restype = ctypes.c_void_p
-        kernel32.OpenProcess.argtypes = [
-            wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-        kernel32.QueryFullProcessImageNameW.argtypes = [
-            ctypes.c_void_p, wintypes.DWORD, ctypes.c_wchar_p,
-            ctypes.POINTER(wintypes.DWORD)]
-        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-        handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED
+        handle = _KERNEL32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED
         if not handle:
             return ""
         try:
-            size = wintypes.DWORD(1024)
-            buf = ctypes.create_unicode_buffer(size.value)
-            if not kernel32.QueryFullProcessImageNameW(
-                    handle, 0, buf, ctypes.byref(size)):
+            size = _wintypes.DWORD(1024)
+            buf = _ctypes.create_unicode_buffer(size.value)
+            if not _KERNEL32.QueryFullProcessImageNameW(
+                    handle, 0, buf, _ctypes.byref(size)):
                 return ""
-            return os.path.basename(buf.value)
+            return str(os.path.basename(buf.value))
         finally:
-            kernel32.CloseHandle(handle)
+            _KERNEL32.CloseHandle(handle)
     except Exception:  # noqa: BLE001 - a closed handle or a protected process
         return ""
 
@@ -397,11 +413,10 @@ def activate_window(hwnd: int | None) -> bool:
 
 def clipboard_sequence() -> int:
     """Windows clipboard change counter; 0 when the platform has none."""
+    if _USER32 is None:
+        return 0
     try:
-        import ctypes
-        user32 = ctypes.windll.user32
-        user32.GetClipboardSequenceNumber.restype = ctypes.c_uint
-        return int(user32.GetClipboardSequenceNumber())
+        return int(_USER32.GetClipboardSequenceNumber())
     except (AttributeError, OSError):
         return 0
 
@@ -416,20 +431,17 @@ def clipboard_has_non_text_content() -> bool:
     clipboard this process cannot read reports no non-text content and
     keeps the ordinary restore path.
     """
-    if sys.platform != "win32":
+    if sys.platform != "win32" or _USER32 is None:
         return False
     try:
-        import ctypes
-        user32 = ctypes.windll.user32
-        user32.IsClipboardFormatAvailable.argtypes = [ctypes.c_uint]
-        if user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+        if _USER32.IsClipboardFormatAvailable(CF_UNICODETEXT):
             return False
-        if not user32.OpenClipboard(None):
+        if not _USER32.OpenClipboard(None):
             return False
         try:
-            return bool(user32.CountClipboardFormats())
+            return bool(_USER32.CountClipboardFormats())
         finally:
-            user32.CloseClipboard()
+            _USER32.CloseClipboard()
     except Exception:  # noqa: BLE001 - a clipboard another process holds open
         return False
 
@@ -441,12 +453,10 @@ def modifier_down() -> bool:
     holding, not the state this process injected; a platform without it
     reads as "nothing held", and the caller pastes right away.
     """
+    if _USER32 is None:
+        return False
     try:
-        import ctypes
-        user32 = ctypes.windll.user32
-        user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
-        user32.GetAsyncKeyState.restype = ctypes.c_short
-        return any(user32.GetAsyncKeyState(vk) & 0x8000
+        return any(_USER32.GetAsyncKeyState(vk) & 0x8000
                    for vk in MODIFIER_VKS)
     except (AttributeError, OSError):
         return False
@@ -483,24 +493,21 @@ def exclude_from_clipboard_history() -> bool:
     CanUploadToCloudClipboard=0 keep it out of cloud sync. Returns False
     where the platform or the clipboard does not support it.
     """
-    if sys.platform != "win32":
+    if sys.platform != "win32" or _USER32 is None or _KERNEL32 is None:
         return False
     try:
-        import ctypes
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
-        if not user32.OpenClipboard(None):
+        if not _USER32.OpenClipboard(None):
             return False
         try:
             marked = True
             for name in ("ExcludeClipboardContentFromMonitorProcessing",
                          "CanIncludeInClipboardHistory",
                          "CanUploadToCloudClipboard"):
-                marked = _set_clipboard_flag(ctypes, user32, kernel32,
+                marked = _set_clipboard_flag(_ctypes, _USER32, _KERNEL32,
                                              name) and marked
             return marked
         finally:
-            user32.CloseClipboard()
+            _USER32.CloseClipboard()
     except Exception:  # noqa: BLE001 - a clipboard without these formats is unsupported
         return False
 
@@ -508,19 +515,6 @@ def exclude_from_clipboard_history() -> bool:
 def _set_clipboard_flag(ctypes: Any, user32: Any, kernel32: Any,
                         name: str) -> bool:
     """Set one clipboard format to a DWORD 0; the caller holds the clipboard."""
-    kernel32.GlobalAlloc.restype = ctypes.c_void_p
-    kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
-    kernel32.GlobalLock.restype = ctypes.c_void_p
-    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
-    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
-    kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
-    user32.RegisterClipboardFormatW.restype = ctypes.c_uint
-    user32.RegisterClipboardFormatW.argtypes = [ctypes.c_wchar_p]
-    user32.SetClipboardData.restype = ctypes.c_void_p
-    user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
-    user32.OpenClipboard.argtypes = [ctypes.c_void_p]
-    user32.CloseClipboard.argtypes = []
-
     fmt = user32.RegisterClipboardFormatW(name)
     if not fmt:
         return False

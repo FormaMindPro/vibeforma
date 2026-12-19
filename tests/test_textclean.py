@@ -415,3 +415,71 @@ def test_cleanup_runs_after_the_snippets_and_before_the_draft():
     draft_at = source.index("self._show_draft(")
     insert_at = source.index("insert_mod.insert_text(")
     assert snippet_at < cleanup_at < draft_at < insert_at
+
+
+# -- background prewarm -----------------------------------------------------
+
+
+def test_prewarm_is_idempotent_and_warms_once(monkeypatch, fresh_normalizers):
+    calls = []
+
+    class _Stub:
+        def normalize(self, text):
+            calls.append(("norm", text))
+            return text
+
+    def load(lang):
+        calls.append(("load", lang))
+        return _Stub()
+
+    monkeypatch.setattr(textclean, "_load_normalizer", load)
+    textclean.prewarm("ru")
+    textclean.prewarm("ru")
+    assert calls == [("load", "ru"), ("norm", "1")]
+
+
+def test_prewarm_async_honors_flag_and_warms_configured_language(
+        monkeypatch, fresh_normalizers):
+    loads = []
+
+    class _Stub:
+        def normalize(self, text):
+            return text
+
+    monkeypatch.setattr(textclean, "_PREWARM_THREAD", None)
+    monkeypatch.setattr(
+        textclean, "_load_normalizer",
+        lambda lang: loads.append(lang) or _Stub())
+
+    assert textclean.prewarm_async(OFF_RU, _Log()) is False
+    assert textclean.prewarm_async({}, _Log()) is False
+    assert loads == []
+
+    assert textclean.prewarm_async(ON_RU, _Log()) is True
+    thread = textclean._PREWARM_THREAD
+    assert thread is not None
+    assert thread.name == "vibeforma-wetext-prewarm"
+    assert thread.daemon is True
+    thread.join(timeout=2.0)
+    assert loads == ["ru"]
+    assert textclean.prewarm_async(ON_RU, _Log()) is False
+
+
+def test_prewarm_async_fails_open_when_wetext_is_missing(
+        monkeypatch, fresh_normalizers):
+    def fail(_lang):
+        raise ImportError("wetext not installed")
+
+    monkeypatch.setattr(textclean, "_PREWARM_THREAD", None)
+    monkeypatch.setattr(textclean, "_load_normalizer", fail)
+    log = _Log()
+
+    assert textclean.prewarm_async(ON_RU, log) is True
+    thread = textclean._PREWARM_THREAD
+    assert thread is not None
+    thread.join(timeout=2.0)
+    assert fresh_normalizers == {"ru": None}
+    assert textclean.apply(
+        "\u0434\u0432\u0430\u0434\u0446\u0430\u0442\u044c \u0442\u0440\u0438",
+        ON_RU)[0] == (
+        "\u0414\u0432\u0430\u0434\u0446\u0430\u0442\u044c \u0442\u0440\u0438")

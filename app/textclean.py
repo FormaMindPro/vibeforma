@@ -21,7 +21,9 @@ per process; if it fails, the words stay as spoken and the other steps still
 run. Nothing here rewrites a phrase with a model. Russian literals are written
 as \\u escapes so the source stays ASCII (project rule).
 """
+import contextlib
 import re
+import threading
 
 # -- protection -------------------------------------------------------------
 
@@ -214,6 +216,10 @@ _MONTH_RX = re.compile(
 # wetext imports lazily: a process that never converts a number never loads
 # the library. One normalizer per language, a failed load remembered as None.
 _NORMALIZERS = {}
+_NORMALIZER_LOCK = threading.Lock()
+_PREWARM_LOCK = threading.Lock()
+_PREWARM_THREAD = None
+_PREWARM_THREAD_NAME = "vibeforma-wetext-prewarm"
 
 
 def _load_normalizer(lang):
@@ -224,12 +230,83 @@ def _load_normalizer(lang):
 
 def _normalizer(lang):
     """The language's ITN normalizer, loaded once per process, or None."""
-    if lang not in _NORMALIZERS:
-        try:
-            _NORMALIZERS[lang] = _load_normalizer(lang)
-        except Exception:  # noqa: BLE001 - a missing library keeps the words
-            _NORMALIZERS[lang] = None
-    return _NORMALIZERS[lang]
+    if lang in _NORMALIZERS:
+        return _NORMALIZERS[lang]
+    with _NORMALIZER_LOCK:
+        if lang not in _NORMALIZERS:
+            try:
+                _NORMALIZERS[lang] = _load_normalizer(lang)
+            except Exception:  # noqa: BLE001 - a missing library keeps the words
+                _NORMALIZERS[lang] = None
+        return _NORMALIZERS[lang]
+
+
+def _target_langs(cfg):
+    """Supported languages from ``_VOCAB`` that ``cfg`` can normalize."""
+    raw = str(cfg.get("language") or "").strip().lower()
+    if not raw:
+        return tuple(_VOCAB)
+    if raw in _VOCAB:
+        return (raw,)
+    return ()
+
+
+def prewarm(lang=None):
+    """Load wetext normalizer(s) once and warm internal FST; never raises."""
+    if lang:
+        key = str(lang).strip().lower()
+        langs = (key,) if key in _VOCAB else tuple(_VOCAB)
+    else:
+        langs = tuple(_VOCAB)
+    for item in langs:
+        if item in _NORMALIZERS:
+            continue
+        with _NORMALIZER_LOCK:
+            if item in _NORMALIZERS:
+                continue
+            try:
+                normalizer = _load_normalizer(item)
+            except Exception:  # noqa: BLE001 - a missing library keeps the words
+                _NORMALIZERS[item] = None
+                continue
+            if normalizer is not None:
+                with contextlib.suppress(Exception):
+                    # wetext constructs its FST on the first normalize() call.
+                    normalizer.normalize("1")
+            _NORMALIZERS[item] = normalizer
+
+
+def prewarm_async(cfg, log=None):
+    """Start one daemon thread to prewarm wetext when ``text_cleanup`` is on."""
+    global _PREWARM_THREAD
+    if not isinstance(cfg, dict) or not cfg.get("text_cleanup", False):
+        return False
+    langs = _target_langs(cfg)
+    if not langs or all(lang in _NORMALIZERS for lang in langs):
+        return False
+    with _PREWARM_LOCK:
+        if _PREWARM_THREAD is not None and _PREWARM_THREAD.is_alive():
+            return False
+        if all(lang in _NORMALIZERS for lang in langs):
+            return False
+
+        def _run():
+            try:
+                for lang in langs:
+                    prewarm(lang)
+            except Exception as exc:  # noqa: BLE001 - prewarm never fails startup
+                if log is not None:
+                    with contextlib.suppress(Exception):
+                        log.debug("wetext prewarm failed: %s", exc)
+
+        thread = threading.Thread(
+            target=_run,
+            name=_PREWARM_THREAD_NAME,
+            daemon=True,
+        )
+        _PREWARM_THREAD = thread
+        thread.start()
+        return True
 
 
 def _case_forms(span, lang):

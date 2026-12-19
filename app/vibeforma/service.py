@@ -3343,6 +3343,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             return
         self._open_file_mode()
         self._set_state(STATE_IDLE)
+        textclean.prewarm_async(self.cfg, self.log)
         if self.tray:
             self.tray.notify(self.tr(
                 "notify.ready",
@@ -3405,6 +3406,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                             or str(e)))
                 self._open_file_mode()
                 self._set_state(STATE_IDLE)
+                textclean.prewarm_async(self.cfg, self.log)
                 if self.tray:
                     self.tray.notify(self.tr(
                         "notify.ready",
