@@ -16,6 +16,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
+import help_links
+import i18n
 import meeting_notes
 import meetings
 import winfx
@@ -26,6 +28,8 @@ FIELD_BG = "#22262E"
 FIELD_HOVER = "#2A2F39"
 FG = "#D5D9E0"
 DIM = "#7A8290"
+LABEL_FG = "#9AA3B0"
+PILL_BORDER = "#2D3340"
 ACCENT = "#2E86DE"
 ACCENT_HOVER = "#3D94EB"
 REC_RED = "#E74C3C"
@@ -36,8 +40,8 @@ STOP_HOVER = "#B83B3B"
 YOU_COLOR = "#3FA34D"
 THEM_COLOR = "#5BE9FF"
 TRACK_BG = "#272C35"
-SCROLL_THUMB = "#363C47"
-SCROLL_HOVER = "#4C5564"
+SCROLL_THUMB = "#2B313C"
+SCROLL_HOVER = "#454E5E"
 ERR_FG = "#F28B82"
 
 PORTRAIT_W = 348
@@ -98,6 +102,7 @@ class _PillButton(tk.Canvas):
         hover_bg: str = FIELD_HOVER,
         fg: str = FG,
         parent_bg: str = BG,
+        border_color: str = "",
         height: int = 30,
         radius: int = 10,
         padx: int = 12,
@@ -109,6 +114,7 @@ class _PillButton(tk.Canvas):
         self._bg = bg
         self._hover_bg = hover_bg
         self._fg = fg
+        self._border_color = border_color
         self._radius = radius
         self._padx = padx
         self._font = font
@@ -194,7 +200,13 @@ class _PillButton(tk.Canvas):
                 fg = DIM
             elif self._hovered:
                 fill = self._hover_bg
-            _draw_round_rect(self, 0, 0, w, h, self._radius, fill=fill, outline="")
+            if self._border_color:
+                _draw_round_rect(
+                    self, 0.5, 0.5, w - 1.0, h - 1.0, self._radius,
+                    fill=fill, outline=self._border_color, width=1,
+                )
+            else:
+                _draw_round_rect(self, 0, 0, w, h, self._radius, fill=fill, outline="")
             self.create_text(
                 w / 2.0, h / 2.0, text=self._text, fill=fg, font=self._font,
             )
@@ -228,7 +240,7 @@ def _apply_dark_styles(win: tk.Misc, px: Any) -> None:
             darkcolor=SCROLL_THUMB,
             lightcolor=SCROLL_THUMB,
             relief="flat",
-            width=px(7),
+            width=px(5),
             gripcount=0,
         )
         style.map(
@@ -437,6 +449,16 @@ class MeetingHud:
             gear_lbl.bind("<Enter>", lambda _e: gear_lbl.configure(fg=FG))
             gear_lbl.bind("<Leave>", lambda _e: gear_lbl.configure(fg=DIM))
 
+        help_btn = help_links.make_help_button(
+            head,
+            "meetings",
+            lambda: i18n.resolve(getattr(self.svc, "cfg", {}) or {}),
+            self._px,
+            bg=BG,
+            fg=DIM,
+        )
+        help_btn.pack(side="right", padx=(px(2), px(4)))
+
         for wdg in (head, clock_lbl, status_dot):
             wdg.bind("<ButtonPress-1>", self._start_drag)
             wdg.bind("<B1-Motion>", self._do_drag)
@@ -453,6 +475,7 @@ class MeetingHud:
             pill = _PillButton(
                 act_row, self._tr(key), cmd,
                 bg=FIELD_BG, hover_bg=FIELD_HOVER, fg=FG,
+                border_color=PILL_BORDER,
                 height=px(26), radius=px(13), padx=px(8),
                 font=("Segoe UI", 8, "bold"),
             )
@@ -517,7 +540,7 @@ class MeetingHud:
         title_row.pack(side="top", fill="x", padx=px(12), pady=(0, px(8)))
         tk.Label(
             title_row, text=self._tr("meetings.title_label"),
-            font=("Segoe UI", 8), fg=DIM, bg=BG,
+            font=("Segoe UI", 8), fg=LABEL_FG, bg=BG,
         ).pack(side="left", padx=(0, px(8)))
         title_wrap, _title_entry = _make_rounded_entry(
             title_row, v_title, px, height=px(30), radius=px(12),
@@ -556,7 +579,7 @@ class MeetingHud:
         search_row.pack(side="top", fill="x", padx=px(12), pady=(0, px(8)))
         tk.Label(
             search_row, text=self._tr("mhud.search_label"),
-            font=("Segoe UI", 8), fg=DIM, bg=BG,
+            font=("Segoe UI", 8), fg=LABEL_FG, bg=BG,
         ).pack(side="left", padx=(0, px(8)))
         search_wrap, _search_entry = _make_rounded_entry(
             search_row, v_search, px, height=px(28), radius=px(14),
@@ -590,7 +613,7 @@ class MeetingHud:
         )
         feed.tag_configure("you", foreground=YOU_COLOR, font=("Segoe UI", 9, "bold"))
         feed.tag_configure("them", foreground=THEM_COLOR, font=("Segoe UI", 9, "bold"))
-        feed.tag_configure("time", foreground=DIM, font=("Consolas", 8))
+        feed.tag_configure("time", foreground=DIM, font=("Segoe UI", 9))
         feed.tag_configure("hit", background="#3D4C66", foreground="white")
         scroll = ttk.Scrollbar(
             feed_inner, orient="vertical", command=feed.yview,

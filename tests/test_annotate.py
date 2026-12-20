@@ -172,3 +172,130 @@ def test_in_memory_clipboard_capture_writes_no_file_and_encodes_dib(tmp_path: Pa
     mons = annotate.list_monitors()
     assert len(mons) >= 1
     assert mons[0][2] > mons[0][0] and mons[0][3] > mons[0][1]
+
+
+def test_stroke_widths_constant_and_custom_widths_in_overlay() -> None:
+    assert annotate.STROKE_WIDTHS == (2, 4, 7)
+
+    src = Image.new("RGB", (240, 120), (20, 24, 32))
+    thin = annotate.draw_pointer_overlay(
+        src,
+        annotations=[
+            {"kind": "stroke", "points": [(20, 60), (200, 60)], "color": "#ff3b30", "width": 2},
+            {"kind": "box", "rect": (20, 10, 100, 40), "color": "#007aff", "width": 2},
+            {"kind": "arrow", "start": (120, 90), "end": (220, 90), "color": "#34c759", "width": 2},
+        ],
+    )
+    thick = annotate.draw_pointer_overlay(
+        src,
+        annotations=[
+            {"kind": "stroke", "points": [(20, 60), (200, 60)], "color": "#ff3b30", "width": 7},
+            {"kind": "box", "rect": (20, 10, 100, 40), "color": "#007aff", "width": 7},
+            {"kind": "arrow", "start": (120, 90), "end": (220, 90), "color": "#34c759", "width": 7},
+        ],
+    )
+
+    def _changed_pixels(img: Image.Image) -> int:
+        raw = img.convert("RGB").tobytes()
+        bg = bytes((20, 24, 32))
+        return sum(1 for i in range(0, len(raw), 3) if raw[i : i + 3] != bg)
+
+    assert _changed_pixels(thick) > _changed_pixels(thin) > 0
+
+    mid = annotate.draw_pointer_overlay(
+        src,
+        annotations=[
+            {"kind": "stroke", "points": [(20, 60), (200, 60)], "color": "#ff3b30", "width": 4},
+        ],
+    )
+    assert _changed_pixels(mid) > 0
+
+
+def test_annotate_source_is_ascii_only_without_cyrillic_escapes() -> None:
+    import re
+
+    src_path = Path(APP_DIR) / "annotate.py"
+    text = src_path.read_text(encoding="utf-8")
+    assert all(ord(ch) < 128 for ch in text)
+    assert re.search(r"\\u04[0-9a-fA-F]{2}", text) is None
+
+
+def test_run_interactive_overlay_signature_and_tr_helper() -> None:
+    import inspect
+
+    sig = inspect.signature(annotate.run_interactive_overlay)
+    params = sig.parameters
+    assert list(params.keys()) == ["image", "parent", "tr", "default_width", "default_color"]
+    assert params["image"].default is None
+    assert params["parent"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert params["parent"].default is None
+    assert params["tr"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert params["tr"].default is None
+    assert params["default_width"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert params["default_width"].default == annotate.DEFAULT_STROKE_WIDTH
+    assert params["default_color"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert params["default_color"].default is None
+
+    t_default = annotate._make_tr(None)
+    assert "Clear" in t_default("annotate.clear")
+    assert "Screen 1" in t_default("annotate.pick_hint", idx=1, w=1920, h=1080)
+
+    t_echo = annotate._make_tr(lambda key: key)
+    assert t_echo("annotate.clear") == "Clear"
+
+    t_custom = annotate._make_tr(lambda key: "Custom" if key == "annotate.clear" else key)
+    assert t_custom("annotate.clear") == "Custom"
+    assert "Copy" in t_custom("annotate.done")
+
+
+def test_find_window_at_z_order_boundaries_and_miss() -> None:
+    windows = [
+        (100, 100, 300, 250, "Top Window"),
+        (50, 50, 400, 400, "Bottom Window"),
+        (500, 100, 700, 300, "Right Window"),
+    ]
+    # Overlapping point returns topmost window in Z-order.
+    assert annotate.find_window_at(windows, 150, 150) == windows[0]
+    # Inclusive left/top boundary matches top window.
+    assert annotate.find_window_at(windows, 100, 100) == windows[0]
+    # Exclusive right/bottom boundary falls through to bottom window.
+    assert annotate.find_window_at(windows, 300, 150) == windows[1]
+    assert annotate.find_window_at(windows, 150, 250) == windows[1]
+    # Miss outside all windows returns None.
+    assert annotate.find_window_at(windows, 450, 200) is None
+    assert annotate.find_window_at([], 10, 10) is None
+
+
+def test_clip_box_to_monitor_cases() -> None:
+    mon = (0, 0, 1920, 1080, True)
+    # Full containment.
+    assert annotate.clip_box_to_monitor((100, 200, 600, 500), mon) == (100, 200, 600, 500)
+    # Partial overlap across top-left and right edge.
+    assert annotate.clip_box_to_monitor((-100, -50, 400, 300), mon) == (0, 0, 400, 300)
+    assert annotate.clip_box_to_monitor((1800, 900, 2200, 1200), mon) == (1800, 900, 1920, 1080)
+    # Disjoint monitor returns None.
+    assert annotate.clip_box_to_monitor((2000, 0, 2500, 600), mon) is None
+    # Tiny sliver (< 8 px width or height) returns None.
+    assert annotate.clip_box_to_monitor((1913, 100, 2200, 400), mon) is None
+    assert annotate.clip_box_to_monitor((100, 1073, 400, 1200), mon) is None
+    # Exact 8x8 intersection is valid.
+    assert annotate.clip_box_to_monitor((1912, 1072, 2200, 1200), mon) == (1912, 1072, 1920, 1080)
+
+
+def test_list_visible_windows_shape_and_non_windows_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wins = annotate.list_visible_windows()
+    assert isinstance(wins, list)
+    for item in wins:
+        assert isinstance(item, tuple)
+        assert len(item) == 5
+        left, top, right, bottom, title = item
+        assert all(isinstance(v, int) for v in (left, top, right, bottom))
+        assert right - left >= 40
+        assert bottom - top >= 40
+        assert isinstance(title, str)
+
+    monkeypatch.setattr(annotate.sys, "platform", "linux")
+    assert annotate.list_visible_windows() == []
+

@@ -46,10 +46,12 @@ SKIP_SUFFIX = (".pyc", ".pyo", ".tmp")
 # builder sees them in a development tree.
 APP_FILES = (
     "app/annotate.py",
+    "app/archive.py",
     "app/asr.py",
     "app/asr_gigaam.py",
     "app/audio.py",
     "app/cancel_hotkey.py",
+    "app/commands_ui.py",
     "app/config.py",
     "app/dictlearn.py",
     "app/dictionary.py",
@@ -74,6 +76,7 @@ APP_FILES = (
     "app/gigaam/vad_utils.py",
     "app/gigaam_files.py",
     "app/hallucination.py",
+    "app/help_links.py",
     "app/history.py",
     "app/hook.py",
     "app/hotkey.py",
@@ -119,6 +122,7 @@ APP_FILES = (
     "app/uninstall.py",
     "app/update_control.py",
     "app/updater.py",
+    "app/vibeforma.cmd",
     "app/window_layout.py",
     "app/winfx.py",
     "app/assets/icon.ico",

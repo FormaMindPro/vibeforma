@@ -27,14 +27,27 @@ from .util import SingleInstance, setup_logging
 CLI_TOGGLE = "--toggle"
 CLI_CANCEL = "--cancel"
 CLI_STATUS = "--status"
+CLI_START = "--start"
+CLI_STOP = "--stop"
 CLI_TRANSCRIBE = "--transcribe"
 CLI_TRANSCRIBE_FOLDER = "--transcribe-folder"
 CLI_CANCEL_BATCH = "--cancel-batch"
-CLI_COMMANDS = (CLI_TOGGLE, CLI_CANCEL, CLI_STATUS, CLI_TRANSCRIBE,
-                CLI_TRANSCRIBE_FOLDER, CLI_CANCEL_BATCH)
+CLI_MEETINGS = "meetings"
+CLI_COMMANDS = (
+    CLI_TOGGLE,
+    CLI_CANCEL,
+    CLI_STATUS,
+    CLI_START,
+    CLI_STOP,
+    CLI_TRANSCRIBE,
+    CLI_TRANSCRIBE_FOLDER,
+    CLI_CANCEL_BATCH,
+)
 
 CLI_HELP_FLAGS = ("--help", "-h")
 TRANSCRIBE_FORMATS = ("txt", "json", "srt", "vtt")
+MEETING_READ_SUBCOMMANDS = frozenset(("list", "show", "chapters", "search", "export"))
+MEETING_CONTROL_SUBCOMMANDS = frozenset(("start", "pause", "resume", "stop", "status"))
 
 
 class CliArgumentError(ValueError):
@@ -88,21 +101,49 @@ def transcribe_help() -> str:
     )
 
 
+def meetings_help() -> str:
+    """The unified meetings CLI contract."""
+    return (
+        "VibeForma meetings CLI\n"
+        "\n"
+        "Read-only commands (direct disk access, service not required):\n"
+        "  vibeforma.cmd meetings list [options]\n"
+        "  vibeforma.cmd meetings show <id> [--dir <path>] [--json]\n"
+        "  vibeforma.cmd meetings chapters <id> [--dir <path>] [--json]\n"
+        "  vibeforma.cmd meetings search <query> [options]\n"
+        "  vibeforma.cmd meetings export <id> [--format md|srt|vtt] [--json]\n"
+        "\n"
+        "Live recording control (requires running service over named pipe):\n"
+        "  vibeforma.cmd meetings start [--title <text>] [--json]\n"
+        "  vibeforma.cmd meetings pause [--json]\n"
+        "  vibeforma.cmd meetings resume [--json]\n"
+        "  vibeforma.cmd meetings stop [--json]\n"
+        "  vibeforma.cmd meetings status [--json]\n"
+        "\n"
+        "Exit codes (control): 0 ok, 1 service or command error, 2 bad arguments.\n"
+    )
+
+
 def cli_help() -> str:
     """Everything the command line offers, for --help without a command."""
     return (
         "VibeForma " + str(VERSION) + "\n"
         "\n"
-        "  run.cmd                      start the panel (pythonw, no console)\n"
-        "  run.cmd --selftest           run the machine self-test\n"
-        "  run.cmd --doctor             print diagnostics\n"
-        "  run.cmd --toggle             start or stop a dictation\n"
-        "  run.cmd --cancel             drop the dictation in flight\n"
-        "  run.cmd --status             print the running service status as JSON\n"
-        "  run.cmd --transcribe-folder <dir>   transcribe every media file in a folder\n"
-        "  run.cmd --cancel-batch [<id>]       stop every unfinished batch\n"
+        "  run.cmd                            start the panel (pythonw, no console)\n"
+        "  vibeforma.cmd                      console CLI launcher (python, stdio)\n"
+        "  vibeforma.cmd --selftest           run the machine self-test\n"
+        "  vibeforma.cmd --doctor             print diagnostics\n"
+        "  vibeforma.cmd --toggle             start or stop a dictation\n"
+        "  vibeforma.cmd --start              start a dictation if idle (idempotent)\n"
+        "  vibeforma.cmd --stop               stop a dictation if recording (idempotent)\n"
+        "  vibeforma.cmd --cancel             drop the dictation in flight\n"
+        "  vibeforma.cmd --status             print the running service status as JSON\n"
+        "  vibeforma.cmd meetings <command>   read or control meetings\n"
+        "  vibeforma.cmd --transcribe-folder <dir>   transcribe every media file in a folder\n"
+        "  vibeforma.cmd --cancel-batch [<id>]       stop every unfinished batch\n"
         "\n" + transcribe_help() +
         "\n" + transcribe_folder_help() +
+        "\n" + meetings_help() +
         "\nDiscovery: %LOCALAPPDATA%\\VibeForma\\location.json names this\n"
         "launcher, the venv python, the entry file and the pipe.\n")
 
@@ -115,9 +156,9 @@ def transcribe_folder_help() -> str:
         "VibeForma batch folder transcription\n"
         "\n"
         "Usage:\n"
-        "  run.cmd --transcribe-folder <dir> [options]\n"
+        "  vibeforma.cmd --transcribe-folder <dir> [options]\n"
         "  .venv\\Scripts\\python.exe main.py --transcribe-folder <dir> [options]\n"
-        "  run.cmd --cancel-batch [<batch-id>] [--json]\n"
+        "  vibeforma.cmd --cancel-batch [<batch-id>] [--json]\n"
         "\n"
         "Options:\n"
         "  --lang <code>          recognition language, e.g. ru, en (default: config)\n"
@@ -511,6 +552,163 @@ def run_cancel_batch(argv: Sequence[str], *, out: TextIO | None = None,
     return 0 if ok and count > 0 else 1
 
 
+def parse_dictation_args(argv: Sequence[str]) -> dict[str, Any]:
+    """Parse --start or --stop arguments; a pure function."""
+    options: dict[str, Any] = {"json": False}
+    for arg in argv:
+        if arg in (CLI_START, CLI_STOP):
+            continue
+        if arg == "--json":
+            options["json"] = True
+        else:
+            raise CliArgumentError(f"unknown option: {arg}")
+    return options
+
+
+def run_dictation_command(
+    command: str,
+    argv: Sequence[str] | None = None,
+    *,
+    out: TextIO | None = None,
+    err: TextIO | None = None,
+    client: Callable[..., dict[str, Any]] | None = None,
+) -> int:
+    """Run idempotent --start or --stop over the named pipe."""
+    out = out or sys.stdout
+    err = err or sys.stderr
+    say = partial(_say, err)
+    try:
+        options = parse_dictation_args(argv or [])
+    except CliArgumentError as e:
+        say(f"VibeForma: {e}")
+        return 2
+    pipe_cmd = "start" if command == CLI_START else "stop"
+    send = client or pipe_request
+    try:
+        answer = send({"command": pipe_cmd})
+    except PipeUnavailable:
+        say("VibeForma is not running")
+        return 1
+    except (OSError, ValueError) as e:
+        say(f"VibeForma: {e}")
+        return 1
+    ok = bool(answer.get("ok"))
+    if options["json"]:
+        print(json.dumps(answer, ensure_ascii=False), file=out)
+    elif not ok:
+        if answer.get("loading"):
+            say("VibeForma: the model is loading")
+        else:
+            say(f"VibeForma: {answer.get('error') or 'command failed'}")
+    return 0 if ok else 1
+
+
+def parse_meeting_control_args(argv: Sequence[str]) -> dict[str, Any]:
+    """Parse live meetings control subcommand arguments; a pure function."""
+    args = list(argv)
+    if not args:
+        raise CliArgumentError("meetings requires a subcommand")
+    sub = args[0]
+    if sub not in MEETING_CONTROL_SUBCOMMANDS:
+        raise CliArgumentError(f"unknown meetings command: {sub}")
+    options: dict[str, Any] = {
+        "subcommand": sub,
+        "title": "",
+        "json": False,
+        "help": False,
+    }
+    index = 1
+    while index < len(args):
+        arg = args[index]
+        if arg in CLI_HELP_FLAGS:
+            options["help"] = True
+        elif arg == "--json":
+            options["json"] = True
+        elif arg == "--title":
+            if sub != "start":
+                raise CliArgumentError("--title is only valid for meetings start")
+            index += 1
+            if index >= len(args):
+                raise CliArgumentError("--title needs a value")
+            options["title"] = args[index]
+        elif arg.startswith("-"):
+            raise CliArgumentError(f"unknown option: {arg}")
+        else:
+            raise CliArgumentError(f"unexpected argument: {arg}")
+        index += 1
+    return options
+
+
+def _format_meeting_control_output(sub: str, answer: dict[str, Any]) -> str:
+    """Short human-readable text for a successful meetings control reply."""
+    meeting_id = str(answer.get("meeting_id") or "")
+    if sub == "start":
+        return f"Meeting started: {meeting_id}" if meeting_id else "Meeting started"
+    if sub == "pause":
+        return f"Meeting paused: {meeting_id}" if meeting_id else "Meeting paused"
+    if sub == "resume":
+        return f"Meeting resumed: {meeting_id}" if meeting_id else "Meeting resumed"
+    if sub == "stop":
+        return f"Meeting stopped: {meeting_id}" if meeting_id else "No active meeting"
+    if bool(answer.get("active")):
+        state = "paused" if answer.get("paused") else "recording"
+        return f"Meeting {state}: {meeting_id}" if meeting_id else f"Meeting {state}"
+    return "No active meeting"
+
+
+def run_meetings(
+    argv: Sequence[str],
+    *,
+    out: TextIO | None = None,
+    err: TextIO | None = None,
+    client: Callable[..., dict[str, Any]] | None = None,
+) -> int:
+    """Dispatch `meetings ...` to disk reader CLI or live pipe controls."""
+    out = out or sys.stdout
+    err = err or sys.stderr
+    say = partial(_say, err)
+    rest = list(argv)
+    if not rest or rest[0] in CLI_HELP_FLAGS:
+        print(meetings_help(), file=out)
+        return 0
+    sub = rest[0]
+    if sub in MEETING_READ_SUBCOMMANDS or sub.startswith("-"):
+        import meetings_cli
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            return int(meetings_cli.main(rest))
+    if sub not in MEETING_CONTROL_SUBCOMMANDS:
+        say(f"VibeForma: unknown meetings command: {sub}")
+        return 2
+    try:
+        options = parse_meeting_control_args(rest)
+    except CliArgumentError as e:
+        say(f"VibeForma: {e}")
+        return 2
+    if options["help"]:
+        print(meetings_help(), file=out)
+        return 0
+    payload: dict[str, Any] = {"command": f"meeting_{sub}"}
+    if sub == "start":
+        payload["title"] = options["title"]
+    send = client or pipe_request
+    try:
+        answer = send(payload)
+    except PipeUnavailable:
+        say("VibeForma is not running")
+        return 1
+    except (OSError, ValueError) as e:
+        say(f"VibeForma: {e}")
+        return 1
+    ok = bool(answer.get("ok"))
+    if options["json"]:
+        print(json.dumps(answer, ensure_ascii=False), file=out)
+    elif ok:
+        print(_format_meeting_control_output(sub, answer), file=out)
+    else:
+        say(f"VibeForma: {answer.get('error') or 'meeting command failed'}")
+    return 0 if ok else 1
+
+
 def _enable_dpi_awareness() -> None:
     """Native rendering at any Windows scaling (150% default on laptops).
 
@@ -539,6 +737,8 @@ def parse_flags(argv: Sequence[str]) -> str | None:
     A pure function: no Tk, no Windows events, no process start — the flags
     are matched by exact name and the last one wins.
     """
+    if argv and argv[0] == CLI_MEETINGS:
+        return CLI_MEETINGS
     command = None
     for arg in argv:
         if arg in CLI_COMMANDS:
@@ -632,6 +832,11 @@ def run_cli(command: str, *, status_file: str | None = None,
     """
     out = out or sys.stdout
     err = err or sys.stderr
+    if command == CLI_MEETINGS:
+        rest = list(argv[1:]) if argv and argv[0] == CLI_MEETINGS else list(argv or [])
+        return run_meetings(rest, out=out, err=err, client=client)
+    if command in (CLI_START, CLI_STOP):
+        return run_dictation_command(command, argv, out=out, err=err, client=client)
     if command == CLI_TRANSCRIBE:
         return run_transcribe(argv or [], out=out, err=err, client=client)
     if command == CLI_TRANSCRIBE_FOLDER:
@@ -664,15 +869,17 @@ def main() -> None:
         with contextlib.suppress(Exception):
             import winfx
             winfx.set_app_id()
+    argv = sys.argv[1:]
+    if argv and argv[0] == CLI_MEETINGS:
+        sys.exit(run_meetings(argv[1:]))
     if "--doctor" in sys.argv:
         import doctor
         sys.exit(doctor.main())
     if "--selftest" in sys.argv:
         sys.exit(selftest())
-    if any(arg in CLI_HELP_FLAGS for arg in sys.argv[1:]):
+    if any(arg in CLI_HELP_FLAGS for arg in argv):
         print(cli_help())
         sys.exit(0)
-    argv = sys.argv[1:]
     command = parse_flags(argv)
     if command:
         sys.exit(run_cli(command, argv=argv))

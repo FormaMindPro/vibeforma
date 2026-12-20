@@ -11,6 +11,8 @@ import os
 import tkinter as tk
 from tkinter import filedialog
 
+import help_links
+import i18n
 import snippets
 from config import DEFAULTS
 
@@ -50,12 +52,20 @@ class SnippetsTab:
                                 bold=bold, wrap=wrap)
 
     def _build(self, frame):
+        with contextlib.suppress(tk.TclError):
+            frame.columnconfigure(0, weight=1)
         holder = tk.Frame(frame, bg=BG)
         holder.grid(row=0, column=0, sticky="nsew")
         px = self.px
-        tk.Label(holder, text=self.tr("tabs.snippets"),
+        header = tk.Frame(holder, bg=BG)
+        header.pack(fill="x", padx=px(18), pady=(px(18), px(2)))
+        tk.Label(header, text=self.tr("tabs.snippets"),
                  font=("Segoe UI", 15, "bold"), fg=FG, bg=BG).pack(
-                     anchor="w", padx=px(18), pady=(px(18), px(2)))
+                     side="left")
+        help_links.make_help_button(
+            header, "snippets", lambda: i18n.resolve(self.cfg), px,
+            bg=BG, fg=DIM,
+        ).pack(side="right")
         self._label(holder, "settings.sub_snippets").pack(
             anchor="w", padx=px(18), pady=(0, px(8)))
         tk.Frame(holder, bg=LINE, height=px(1)).pack(

@@ -1,8 +1,9 @@
 """Settings dialog (tkinter Toplevel) — lives on the HUD main thread.
 
-Localized through i18n (en/ru shipped). A sidebar of eleven sections
-(Recording / Hotkeys / Model & language / Dictionary / Snippets / History /
-Meetings / Statistics / Appearance / Connection / System) keeps the window compact no matter how many
+Localized through i18n (en/ru shipped). A sidebar of twelve sections
+(Recording / Hotkeys / Model & language / Dictionary / Snippets /
+Voice commands / History / Meetings / Statistics / Appearance /
+Connection / System) keeps the window compact no matter how many
 settings land. The model tab switches models through a progress dialog (download ->
 load -> remove old on request). Dictionary, snippets and history are local:
 no cloud, no account.
@@ -17,11 +18,15 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+import archive as archive_mod
+import commands_ui
 import dictionary
 import dictlearn
 import engine_catalog
 import external_asr
+import help_links
 import history
+import hook
 import i18n
 import meetings_ui
 import model_catalog
@@ -39,6 +44,7 @@ import update_control
 import window_layout
 import winfx
 from config import (
+    DATA_DIR,
     DEFAULT_MODEL,
     DEFAULTS,
     INSTALL_DIR,
@@ -510,6 +516,7 @@ class SettingsWindow:
         self._nav = {}
         self._shown = None
         self.snippets = snippets.normalize(self.cfg.get("snippets"))
+        self.actions = hook.normalize_actions(self.cfg.get("actions"))
 
         self._style_scrollbar()
         self._build_header()
@@ -527,12 +534,15 @@ class SettingsWindow:
         self.snippets_tab = snippets_ui.build_snippets_tab(
             self.win, frames["snippets"], self._px, self.tr, self.cfg,
             self._set_snippets)
+        self._commands_ui = commands_ui.build_commands_tab(
+            frames["commands"], self.tr, self._px, self.cfg,
+            on_actions_change=self._set_actions)
         self._build_history_tab(frames["history"])
         self._meetings_ui = meetings_ui.build_meetings_tab(
             frames["meetings"], self.svc, self.cfg, self.tr, self._px)
         self._refresh_stats = stats_ui.build_stats_tab(
             frames["stats"], self.tr, self._px,
-            getattr(self.svc, "stats", None))
+            getattr(self.svc, "stats", None), cfg=self.cfg)
         self._build_look_tab(frames["look"])
         self._build_connect_tab(frames["connect"])
         self._build_system_tab(frames["system"])
@@ -701,17 +711,40 @@ class SettingsWindow:
         nav_pane = self._nav_pane = _ScrollPane(rail, self._px, bg=SIDE_BG)
         nav_pane.host.pack(side="top", fill="both", expand=True)
         nav = nav_pane.inner
-        tk.Frame(nav, bg=SIDE_BG, height=self._px(8)).pack(fill="x")
-        for key, title_key in (
-                ("record", "tabs.record"), ("keys", "tabs.keys"),
+        self._nav_groups = []
+        nav_groups = (
+            ("settings.nav_group_core", (
+                ("record", "tabs.record"),
+                ("keys", "tabs.keys"),
                 ("model", "tabs.model"),
+            )),
+            ("settings.nav_group_text", (
                 ("dictionary", "tabs.dictionary"),
-                ("snippets", "tabs.snippets"), ("history", "tabs.history"),
+                ("snippets", "tabs.snippets"),
+                ("commands", "tabs.commands"),
+            )),
+            ("settings.nav_group_data", (
+                ("history", "tabs.history"),
                 ("meetings", "tabs.meetings"),
                 ("stats", "tabs.stats"),
-                ("look", "tabs.look"), ("connect", "tabs.connect"),
-                ("system", "tabs.system")):
-            self._nav_item(nav, key, self.tr(title_key))
+            )),
+            ("settings.nav_group_system", (
+                ("look", "tabs.look"),
+                ("connect", "tabs.connect"),
+                ("system", "tabs.system"),
+            )),
+        )
+        tk.Frame(nav, bg=SIDE_BG, height=self._px(6)).pack(fill="x")
+        for group_idx, (group_key, items) in enumerate(nav_groups):
+            top_pad = self._px(2 if group_idx == 0 else 10)
+            hdr = tk.Label(
+                nav, text=self.tr(group_key).upper(), anchor="w",
+                font=("Segoe UI", 8, "bold"), fg="#6F798A", bg=SIDE_BG,
+                padx=self._px(14), pady=self._px(0))
+            hdr.pack(fill="x", pady=(top_pad, self._px(2)))
+            self._nav_groups.append(hdr)
+            for key, title_key in items:
+                self._nav_item(nav, key, self.tr(title_key))
         tk.Frame(main, bg=LINE, width=self._px(1)).pack(side="left", fill="y")
         content = tk.Frame(main, bg=BG)
         content.pack(side="left", fill="both", expand=True)
@@ -720,6 +753,7 @@ class SettingsWindow:
         for key, _title in (
                 ("record", None), ("keys", None), ("model", None),
                 ("dictionary", None), ("snippets", None),
+                ("commands", None),
                 ("history", None), ("meetings", None), ("stats", None),
                 ("look", None), ("connect", None), ("system", None)):
             if key in ("history", "meetings", "stats"):
@@ -790,6 +824,10 @@ class SettingsWindow:
             nav_padx = self._px(10 if compact_w else 14)
             for _item, _bar, label in self._nav.values():
                 label.configure(padx=nav_padx, pady=nav_pady)
+            for idx, hdr in enumerate(getattr(self, "_nav_groups", ())):
+                top_pad = self._px(1 if idx == 0 else (6 if compact_h else 10))
+                hdr.configure(padx=nav_padx)
+                hdr.pack_configure(pady=(top_pad, self._px(1 if compact_h else 2)))
             card = getattr(self, "_local_card_widget", None)
             if card is not None:
                 if compact_h:
@@ -829,6 +867,8 @@ class SettingsWindow:
             pane.host.pack_forget()
         self._scrolls[key].host.pack(side="left", fill="both", expand=True)
         self._shown = key
+        if key == "commands" and getattr(self, "_commands_ui", None):
+            self._commands_ui["refresh"]()
         if key == "stats" and getattr(self, "_refresh_stats", None):
             self._refresh_stats()
         if key == "meetings" and getattr(self, "_meetings_ui", None):
@@ -836,29 +876,55 @@ class SettingsWindow:
         self._paint_nav(key)
 
     # -- row helpers -------------------------------------------------------
-    def _pane_heading(self, f, title_key, sub_key):
+    def _pane_heading(self, f, title_key, sub_key, help_key=None):
         self.rows[f] = 0
-        title = tk.Label(f, text=self.tr(title_key),
-                         font=("Segoe UI", 15, "bold"), fg=FG, bg=BG)
-        title.grid(row=0, column=0, columnspan=2, sticky="w",
-                   padx=self._px(18), pady=(self._px(18), self._px(2)))
+        if help_key:
+            bar = tk.Frame(f, bg=BG)
+            bar.grid(row=0, column=0, columnspan=2, sticky="we",
+                     padx=self._px(18), pady=(self._px(18), self._px(2)))
+            title = tk.Label(bar, text=self.tr(title_key),
+                             font=("Segoe UI", 15, "bold"), fg=FG, bg=BG)
+            title.pack(side="left")
+            help_links.make_help_button(
+                bar, help_key, lambda: i18n.resolve(self.cfg), self._px,
+                bg=BG, fg=DIM,
+            ).pack(side="right")
+        else:
+            title = tk.Label(f, text=self.tr(title_key),
+                             font=("Segoe UI", 15, "bold"), fg=FG, bg=BG)
+            title.grid(row=0, column=0, columnspan=2, sticky="w",
+                       padx=self._px(18), pady=(self._px(18), self._px(2)))
         tk.Label(f, text=self.tr(sub_key), font=("Segoe UI", 9), fg=DIM,
                  bg=BG, wraplength=self._px(520), justify="left").grid(
                      row=1, column=0, columnspan=2, sticky="w",
                      padx=self._px(18), pady=(0, self._px(4)))
         self.rows[f] = 2
 
-    def _head(self, f, text):
+    def _head(self, f, text, help_key=None):
+        if help_key is None and text == self.tr("profiles.g"):
+            help_key = "profiles"
         rows = self.rows.get(f, 0)
         if rows:
             tk.Frame(f, bg=LINE, height=self._px(1)).grid(
                 row=rows, column=0, columnspan=2, sticky="we",
                 padx=self._px(18), pady=(self._px(12), self._px(2)))
             rows += 1
-        label = tk.Label(f, text=text, font=("Segoe UI", 9, "bold"),
-                         fg=DIM, bg=BG)
-        label.grid(row=rows, column=0, columnspan=2, sticky="w",
-                   padx=self._px(18), pady=(self._px(6), self._px(2)))
+        if help_key:
+            bar = tk.Frame(f, bg=BG)
+            bar.grid(row=rows, column=0, columnspan=2, sticky="we",
+                     padx=self._px(18), pady=(self._px(6), self._px(2)))
+            label = tk.Label(bar, text=text, font=("Segoe UI", 9, "bold"),
+                             fg=DIM, bg=BG)
+            label.pack(side="left")
+            help_links.make_help_button(
+                bar, help_key, lambda: i18n.resolve(self.cfg), self._px,
+                bg=BG, fg=DIM,
+            ).pack(side="right")
+        else:
+            label = tk.Label(f, text=text, font=("Segoe UI", 9, "bold"),
+                             fg=DIM, bg=BG)
+            label.grid(row=rows, column=0, columnspan=2, sticky="w",
+                       padx=self._px(18), pady=(self._px(6), self._px(2)))
         self.rows[f] = rows + 1
         self._search_index.append(
             (text, self._frame_key[f], label, DIM))
@@ -1022,8 +1088,8 @@ class SettingsWindow:
 
     def _build_record_tab(self, f):
         c = self.cfg
-        self._pane_heading(f, "tabs.record", "settings.sub_record")
-        self._head(f, self.tr("settings.g_source"))
+        self._pane_heading(f, "tabs.record", "settings.sub_record", help_key="record")
+        self._head(f, self.tr("settings.g_source"), help_key="record_source")
         self._source_by_name = {
             self.tr("settings.source_mic"): "microphone",
             self.tr("settings.source_system"): "system",
@@ -1057,7 +1123,7 @@ class SettingsWindow:
         # The field shows the effective path, so an empty key reads as the
         # default folder and a redirected Documents profile still shows the
         # real place a take lands in.
-        self._head(f, self.tr("settings.g_recordings_folder"))
+        self._head(f, self.tr("settings.g_recordings_folder"), help_key="record_folder")
         self.v_recordings_folder = tk.StringVar(
             value=system_recording.folder_for(c))
         self._row(f, self.tr("settings.recording_folder"),
@@ -1081,7 +1147,7 @@ class SettingsWindow:
         # The preset owns the final dictation pass's beam and temperature;
         # the window shows no raw temperature, so nothing here
         # can override the chosen preset.
-        self._head(f, self.tr("settings.g_quality"))
+        self._head(f, self.tr("settings.g_quality"), help_key="record_quality")
         self._quality_by_name = {
             self.tr("settings.quality_normal"): "normal",
             self.tr("settings.quality_accurate"): "accurate",
@@ -1094,7 +1160,7 @@ class SettingsWindow:
                             list(self._quality_by_name), width=26))
         self._note(f, self.tr("settings.note_quality"))
         # -- tab: recording --------------------------------------------------
-        self._head(f, self.tr("settings.g_pauses"))
+        self._head(f, self.tr("settings.g_pauses"), help_key="record_pauses")
         self.v_silence = tk.IntVar(value=int(c.get("silence_ms", 2000)))
         self._row(f, self.tr("settings.silence"), self._scale(f, 500, 8000, 100,
                                                  self.v_silence))
@@ -1107,12 +1173,12 @@ class SettingsWindow:
         self._note(f, self.tr("settings.note_partial"))
         self.v_maxrec = tk.IntVar(value=int(c.get("max_record_s", 120)))
         self._row(f, self.tr("settings.maxrec"), self._scale(f, 30, 600, 30, self.v_maxrec))
-        self._head(f, self.tr("settings.g_sound"))
+        self._head(f, self.tr("settings.g_sound"), help_key="record_sound")
         self.v_beep_on = tk.BooleanVar(value=bool(c.get("beep_on", True)))
         self._bind(f, self.v_beep_on, self.tr("settings.beep_on"))
         self.v_beep_off = tk.BooleanVar(value=bool(c.get("beep_off", True)))
         self._bind(f, self.v_beep_off, self.tr("settings.beep_off"))
-        self._head(f, self.tr("settings.g_text_rules"))
+        self._head(f, self.tr("settings.g_text_rules"), help_key="record_text_rules")
         self.v_text_rules = tk.BooleanVar(value=bool(c.get("text_rules", False)))
         self._bind(f, self.v_text_rules, self.tr("settings.text_rules"))
         self._note(f, self.tr("settings.note_text_rules"))
@@ -1172,9 +1238,9 @@ class SettingsWindow:
 
     def _build_keys_tab(self, f):
         c = self.cfg
-        self._pane_heading(f, "tabs.keys", "settings.sub_keys")
+        self._pane_heading(f, "tabs.keys", "settings.sub_keys", help_key="keys")
         # -- tab: hotkeys -----------------------------------------------------
-        self._head(f, self.tr("settings.g_keys_dictation"))
+        self._head(f, self.tr("settings.g_keys_dictation"), help_key="keys_dictation")
         self.v_hotkey = tk.StringVar(value=c.get("hotkey", "ctrl+alt+space"))
         self._row(f, self.tr("settings.hotkey"),
                   tk.Entry(f, textvariable=self.v_hotkey, width=18,
@@ -1184,18 +1250,18 @@ class SettingsWindow:
         self.v_hold = tk.BooleanVar(value=bool(c.get("hold_to_talk", False)))
         self._bind(f, self.v_hold, self.tr("settings.hold_to_talk"))
         self._note(f, self.tr("settings.note_hold_to_talk"))
-        self._head(f, self.tr("settings.g_keys_panel"))
+        self._head(f, self.tr("settings.g_keys_panel"), help_key="keys_panel")
         self._key_row(f, "Esc", self.tr("keys.esc_cancel"))
         self._key_row(f, "Esc", self.tr("keys.esc_panel"))
         self._key_row(f, "Ctrl+Enter", self.tr("keys.ctrl_enter"))
-        self._head(f, self.tr("settings.g_keys_paste"))
+        self._head(f, self.tr("settings.g_keys_paste"), help_key="keys_paste")
         self._key_row(f, "Shift+Insert", self.tr("keys.paste_shift_insert"))
         self._key_row(f, "Ctrl+V", self.tr("keys.paste_ctrl_v"))
-        self._head(f, self.tr("settings.g_keys_settings"))
+        self._head(f, self.tr("settings.g_keys_settings"), help_key="keys_settings")
         self._key_row(f, "Ctrl+F", self.tr("keys.ctrl_f"))
         self._key_row(f, "Ctrl+S", self.tr("keys.ctrl_s"))
         self._key_row(f, "Esc", self.tr("keys.esc_settings"))
-        self._head(f, self.tr("settings.g_keys_history"))
+        self._head(f, self.tr("settings.g_keys_history"), help_key="keys_history")
         self._key_row(f, "Delete", self.tr("keys.delete_history"))
         self._key_row(f, "Ctrl+A", self.tr("keys.ctrl_a_history"))
         self._note(f, self.tr("keys.fixed_note"))
@@ -1224,7 +1290,7 @@ class SettingsWindow:
 
     def _build_model_tab(self, f):
         c = self.cfg
-        self._pane_heading(f, "tabs.model", "settings.sub_model")
+        self._pane_heading(f, "tabs.model", "settings.sub_model", help_key="model")
         # -- tab: model & language --------------------------------------------
         self._build_engine_block(f)
         # One dropdown per engine, each marking the model that lies on disk
@@ -1238,7 +1304,7 @@ class SettingsWindow:
         # while dictation runs on GigaAM: the fact belongs to the tab, not to
         # one engine's block.
         self._note(f, self.tr("model.scope_whisper"))
-        self._head(f, self.tr("settings.g_lang"))
+        self._head(f, self.tr("settings.g_lang"), help_key="model_lang")
         lang_pairs = [(LANG_NAMES.get(x, x), x) for x in LANGS]
         # The tags beyond LANGS that the GigaAM checkpoints accept (kk, ky,
         # etc.): the label-to-code map _save writes must carry them
@@ -1348,7 +1414,7 @@ class SettingsWindow:
         makes it the engine's choice. Leftovers of older installs stay on
         their own list and are only ever removed by hand.
         """
-        self._head(f, self.tr("model.manager_g"))
+        self._head(f, self.tr("model.manager_g"), help_key="model_manager")
         self._note(f, self.tr("model.manager_note"))
         self._model_download = ""
         self._model_progress = None
@@ -1387,7 +1453,7 @@ class SettingsWindow:
                 "hint": Hint(delete, self._px), "labels": None,
             }
         self._full(f, box)
-        self._head(f, self.tr("model.others_g"))
+        self._head(f, self.tr("model.others_g"), help_key="model_others")
         self._note(f, self.tr("model.others_note"))
         self.other_model_box = tk.Frame(f, bg=BG)
         self._full(f, self.other_model_box)
@@ -1764,7 +1830,7 @@ class SettingsWindow:
 
     def _build_engine_block(self, f):
         """The dictation engine row: the current one marked, the rest named."""
-        self._head(f, self.tr("settings.g_engine"))
+        self._head(f, self.tr("settings.g_engine"), help_key="model_engine")
         self.v_engine = tk.StringVar(value=self._engine_code())
         self.engine_box = tk.Frame(f, bg=BG)
         self.engine_buttons = {}
@@ -1878,7 +1944,7 @@ class SettingsWindow:
         folders a person may add, so one engine never shows two choosers.
         """
         c = self.cfg
-        self._head(f, self.tr("model.g"))
+        self._head(f, self.tr("model.g"), help_key="model_manager")
         self.v_model = tk.StringVar(
             value=str(c.get("model", DEFAULT_MODEL) or ""))
         self.model_desc = tk.Label(f, text="", font=("Segoe UI", 9),
@@ -1898,7 +1964,7 @@ class SettingsWindow:
         self.v_keep = tk.BooleanVar(value=bool(c.get("model_keep_old", True)))
         self._bind(f, self.v_keep, self.tr("model.keep"))
         self.model_folders = model_folders.normalize(c.get("model_folders"))
-        self._head(f, self.tr("model.local_g"))
+        self._head(f, self.tr("model.local_g"), help_key="model_local")
         self._note(f, self.tr("model.local_note"))
         self.folder_list = tk.Listbox(f, height=4, width=46, bg=FIELD_BG,
                                       fg=FG, relief="flat",
@@ -1954,7 +2020,7 @@ class SettingsWindow:
         only names the checkpoint the config holds and whether its weights
         are here, so both engines show one chooser in one place.
         """
-        self._head(f, self.tr("settings.gigaam_g"))
+        self._head(f, self.tr("settings.gigaam_g"), help_key="model_gigaam")
         self._gigaam_by_name = {
             self.tr("gigaam.model." + name): name
             for name in self._gigaam_model_ids()
@@ -2125,7 +2191,7 @@ class SettingsWindow:
     # -- model revision updates ----------------------------------------------
     def _build_model_update_block(self, f):
         """The revision proposal, the Update button and the manual check."""
-        self._head(f, self.tr("model.update_g"))
+        self._head(f, self.tr("model.update_g"), help_key="model_updates")
         self.model_update_label = tk.Label(
             f, text="", font=("Segoe UI", 9, "bold"), fg="#E5C07B", bg=BG,
             wraplength=self._px(440), justify="left", anchor="w")
@@ -2370,10 +2436,10 @@ class SettingsWindow:
 
     def _build_dictionary_tab(self, f):
         c = self.cfg
-        self._pane_heading(f, "tabs.dictionary", "settings.sub_dictionary")
+        self._pane_heading(f, "tabs.dictionary", "settings.sub_dictionary", help_key="dictionary")
         # -- tab: dictionary -----------------------------------------------------
         self.dictionary = dictionary.normalize(c.get("dictionary"))
-        self._head(f, self.tr("dictionary.g"))
+        self._head(f, self.tr("dictionary.g"), help_key="dictionary")
         self._note(f, self.tr("dictionary.note"))
         self.dic_list = tk.Listbox(f, height=6, width=46, bg=FIELD_BG,
                                    fg=FG, relief="flat", highlightthickness=0,
@@ -2409,7 +2475,7 @@ class SettingsWindow:
                  bg=FIELD_BG, fg=FG, insertbackground=FG,
                  relief="flat").pack(side="left", padx=(8, 0))
         self._full(f, preview_row)
-        self._head(f, self.tr("dictionary.frequent"))
+        self._head(f, self.tr("dictionary.frequent"), help_key="dictionary_frequent")
         self._note(f, self.tr("dictionary.frequent_note"))
         self.sug_list = tk.Listbox(f, height=4, width=46, bg=FIELD_BG,
                                    fg=FG, relief="flat", highlightthickness=0,
@@ -2448,12 +2514,18 @@ class SettingsWindow:
         self.v_profile_name = tk.StringVar(value="")
         self.v_profile_process = tk.StringVar(value="")
         self.v_profile_window = tk.StringVar(value="")
+        self.v_profile_transform_cmd = tk.StringVar(value="")
+        self.v_profile_transform_timeout = tk.StringVar(value="")
         for key, var in (("profiles.name", self.v_profile_name),
                          ("profiles.process", self.v_profile_process),
-                         ("profiles.window", self.v_profile_window)):
+                         ("profiles.window", self.v_profile_window),
+                         ("profiles.transform_command", self.v_profile_transform_cmd)):
             self._row(f, self.tr(key),
                 tk.Entry(f, textvariable=var, width=26, bg=FIELD_BG,
                          fg=FG, insertbackground=FG, relief="flat"))
+        self._row(f, self.tr("profiles.transform_timeout"),
+            tk.Entry(f, textvariable=self.v_profile_transform_timeout, width=10,
+                     bg=FIELD_BG, fg=FG, insertbackground=FG, relief="flat"))
         self.profile_status = tk.Label(f, text="", font=("Segoe UI", 9),
                                        fg="#9FE0A8", bg=BG,
                                        wraplength=self._px(420),
@@ -2470,7 +2542,7 @@ class SettingsWindow:
         self._full(f, profile_btns)
         self._full(f, self.profile_status)
 
-        self._head(f, self.tr("profiles.terms"))
+        self._head(f, self.tr("profiles.terms"), help_key="profiles")
         self.profile_term_list = tk.Listbox(
             f, height=4, width=46, bg=FIELD_BG, fg=FG, relief="flat",
             highlightthickness=0, selectbackground="#2E86DE",
@@ -2497,7 +2569,7 @@ class SettingsWindow:
             wraplength=self._px(420), justify="left", anchor="w")
         self._full(f, self.profile_term_status)
 
-        self._head(f, self.tr("profiles.snippets"))
+        self._head(f, self.tr("profiles.snippets"), help_key="profiles")
         self.profile_snippet_list = tk.Listbox(
             f, height=4, width=46, bg=FIELD_BG, fg=FG, relief="flat",
             highlightthickness=0, selectbackground="#2E86DE",
@@ -2528,10 +2600,16 @@ class SettingsWindow:
 
     def _build_history_tab(self, f):
         c = self.cfg
-        title = tk.Label(f, text=self.tr("tabs.history"),
+        header = tk.Frame(f, bg=BG)
+        header.pack(fill="x", padx=self._px(18),
+                    pady=(self._px(18), self._px(2)))
+        title = tk.Label(header, text=self.tr("tabs.history"),
                          font=("Segoe UI", 15, "bold"), fg=FG, bg=BG)
-        title.pack(anchor="w", padx=self._px(18),
-                   pady=(self._px(18), self._px(2)))
+        title.pack(side="left")
+        help_links.make_help_button(
+            header, "history", lambda: i18n.resolve(self.cfg), self._px,
+            bg=BG, fg=DIM,
+        ).pack(side="right")
         subtitle = tk.Label(f, text=self.tr("settings.sub_history"),
                             font=("Segoe UI", 9), fg=DIM, bg=BG)
         subtitle.pack(anchor="w", padx=self._px(18),
@@ -2568,6 +2646,83 @@ class SettingsWindow:
         note.pack(fill="x", padx=self._px(10),
                   pady=(self._px(6), self._px(8)))
         self._auto_wrap(note, 760)
+
+        # -- compact JSONL phrase archive card ------------------------------
+        archive_card = tk.Frame(f, bg=FIELD_BG)
+        archive_card.pack(side="bottom", fill="x", padx=self._px(18),
+                          pady=(self._px(4), 0))
+        tk.Frame(archive_card, bg=LINE, height=self._px(1)).pack(fill="x")
+        self._archive_layout_map = {
+            self.tr("archive.layout_monthly"): "monthly",
+            self.tr("archive.layout_single"): "single",
+        }
+        self._archive_retention_map = {
+            self.tr("archive.retention_30d"): "30d",
+            self.tr("archive.retention_90d"): "90d",
+            self.tr("archive.retention_365d"): "365d",
+            self.tr("archive.retention_forever"): "forever",
+        }
+        self.v_archive_enabled = tk.BooleanVar(
+            value=bool(c.get("archive_enabled", False)))
+        self.v_archive_save_raw = tk.BooleanVar(
+            value=bool(c.get("archive_save_raw", True)))
+        self.v_archive_layout = tk.StringVar(
+            value=self._choice_label(
+                self._archive_layout_map,
+                archive_mod.normalize_layout(c.get("archive_layout")),
+                archive_mod.DEFAULT_LAYOUT))
+        self.v_archive_retention = tk.StringVar(
+            value=self._choice_label(
+                self._archive_retention_map,
+                archive_mod.normalize_retention(c.get("archive_retention")),
+                archive_mod.DEFAULT_RETENTION))
+        arch_top = tk.Frame(archive_card, bg=FIELD_BG)
+        arch_top.pack(fill="x", padx=self._px(10), pady=(self._px(6), self._px(4)))
+        arch_title = tk.Label(
+            arch_top, text=self.tr("archive.title"),
+            font=("Segoe UI", 9, "bold"), fg=DIM, bg=FIELD_BG)
+        arch_title.pack(side="left", padx=(0, self._px(10)))
+        self._search_index.append(
+            (self.tr("archive.title"), "history", arch_title, DIM))
+        for var, key in ((self.v_archive_enabled, "archive.enable"),
+                         (self.v_archive_save_raw, "archive.save_raw")):
+            text = self.tr(key)
+            chk = tk.Checkbutton(
+                arch_top, text=text, variable=var,
+                bg=FIELD_BG, fg=FG, selectcolor=BG,
+                activebackground=FIELD_BG, activeforeground=FG,
+                font=("Segoe UI", 9), highlightthickness=0, cursor="hand2")
+            chk.pack(side="left", padx=(0, self._px(10)))
+            self._search_index.append((text, "history", chk, FG))
+        for label_key, var, mapping, width in (
+                ("archive.retention", self.v_archive_retention,
+                 self._archive_retention_map, 11),
+                ("archive.layout", self.v_archive_layout,
+                 self._archive_layout_map, 11)):
+            combo = ttk.Combobox(
+                arch_top, textvariable=var, state="readonly", width=width,
+                values=list(mapping), style="Vibe.TCombobox")
+            combo.pack(side="right", padx=(self._px(4), 0))
+            tk.Label(arch_top, text=self.tr(label_key), font=("Segoe UI", 8),
+                     fg=DIM, bg=FIELD_BG).pack(side="right", padx=(self._px(8), 0))
+        arch_btns = tk.Frame(archive_card, bg=FIELD_BG)
+        arch_btns.pack(fill="x", padx=self._px(10), pady=(0, self._px(6)))
+        for text_key, command in (
+                ("archive.open_file", self._open_archive_file),
+                ("archive.open_folder", self._open_archive_folder),
+                ("archive.export_md", lambda: self._export_archive("md")),
+                ("archive.export_txt", lambda: self._export_archive("txt")),
+                ("archive.export_csv", lambda: self._export_archive("csv"))):
+            tk.Button(
+                arch_btns, text=self.tr(text_key), command=command,
+                bg="#2A2F38", fg=FG, relief="flat",
+                activebackground="#343B46", activeforeground=FG,
+                font=("Segoe UI", 8), padx=self._px(8), pady=self._px(2),
+                cursor="hand2").pack(side="left", padx=(0, self._px(6)))
+        self.archive_status = tk.Label(
+            arch_btns, text="", font=("Segoe UI", 8), fg="#9FE0A8",
+            bg=FIELD_BG, anchor="e", justify="right")
+        self.archive_status.pack(side="right", fill="x", expand=True)
 
         # -- status line, above the settings strip ---------------------------
         status_row = tk.Frame(f, bg=BG)
@@ -2722,9 +2877,9 @@ class SettingsWindow:
 
     def _build_look_tab(self, f):
         c = self.cfg
-        self._pane_heading(f, "tabs.look", "settings.sub_look")
+        self._pane_heading(f, "tabs.look", "settings.sub_look", help_key="look_panel")
         # -- tab: appearance ---------------------------------------------------
-        self._head(f, self.tr("settings.g_panel"))
+        self._head(f, self.tr("settings.g_panel"), help_key="look_panel")
         self.v_alpha = tk.DoubleVar(value=float(c.get("hud_alpha", 0.94)))
         self._row(f, self.tr("settings.alpha"),
             self._scale(f, 0.4, 1.0, 0.05, self.v_alpha,
@@ -2745,14 +2900,14 @@ class SettingsWindow:
         missing engine is a grey line, never a promise.
         """
         c = self.cfg
-        self._pane_heading(f, "tabs.connect", "settings.sub_connect")
-        self._head(f, self.tr("settings.g_voice_forms"))
+        self._pane_heading(f, "tabs.connect", "settings.sub_connect", help_key="connect")
+        self._head(f, self.tr("settings.g_voice_forms"), help_key="connect_forms")
         self.v_http = tk.BooleanVar(value=bool(c.get("http_api", False)))
         self._bind(f, self.v_http, self.tr("settings.http_api"))
         api_port = self._ai_actual_port()
         self._ai_http_note = self._note(
             f, self.tr("settings.note_http_api", port=api_port))
-        self._head(f, self.tr("settings.g_ai"))
+        self._head(f, self.tr("settings.g_ai"), help_key="connect_ai")
         self._ai_endpoint_note = self._note(
             f, self.tr("settings.note_ai_endpoint",
                        endpoint=connect.api_endpoint(api_port)))
@@ -2813,7 +2968,7 @@ class SettingsWindow:
         self._full(f, self._ai_copy_button)
 
         # -- External ASR (VoiceStudio / OpenAI-compatible) ------------------
-        self._head(f, self.tr("settings.g_external_asr"))
+        self._head(f, self.tr("settings.g_external_asr"), help_key="connect_external_asr")
         self._note(f, self.tr("settings.note_external_asr"))
         self.v_ext_asr_url = tk.StringVar(
             value=str(c.get("external_asr_url") or ""))
@@ -2857,7 +3012,7 @@ class SettingsWindow:
         self._full(f, self.ext_asr_status)
 
         # -- OpenCode V2 rewrite (Hex-compatible) ----------------------------
-        self._head(f, self.tr("settings.g_opencode"))
+        self._head(f, self.tr("settings.g_opencode"), help_key="connect_opencode")
         self._note(f, self.tr("settings.note_opencode"))
         self.v_opencode_enabled = tk.BooleanVar(
             value=bool(c.get("opencode_enabled", False)))
@@ -2962,7 +3117,7 @@ class SettingsWindow:
         _sync_oc_card()
 
         # -- Output transform live preview -----------------------------------
-        self._head(f, self.tr("settings.g_output_preview"))
+        self._head(f, self.tr("settings.g_output_preview"), help_key="connect_preview")
         self._note(f, self.tr("settings.note_output_preview"))
         self.v_preview_in = tk.StringVar(value="")
         prev_bar = tk.Frame(f, bg=BG)
@@ -2985,7 +3140,7 @@ class SettingsWindow:
         self._full(f, self.output_preview_lbl)
 
         # -- Pointer & screenshot annotation dictation -----------------------
-        self._head(f, self.tr("settings.g_annotate"))
+        self._head(f, self.tr("settings.g_annotate"), help_key="connect_annotate")
         self._note(f, self.tr("settings.note_annotate"))
         self.v_annotate_hotkey = tk.StringVar(
             value=str(c.get("annotate_hotkey") or ""))
@@ -2993,10 +3148,49 @@ class SettingsWindow:
             value=bool(c.get("annotate_use_opencode_vision", False)))
         self.v_annotate_dir = tk.StringVar(
             value=str(c.get("annotate_dir") or ""))
+        self._annotate_output_map = {
+            self.tr("settings.annotate_output_clipboard"): "clipboard",
+            self.tr("settings.annotate_output_file"): "file",
+        }
+        raw_out = str(c.get("annotate_output") or DEFAULTS["annotate_output"]).strip().lower()
+        self.v_annotate_output = tk.StringVar(
+            value=self._choice_label(
+                self._annotate_output_map,
+                raw_out if raw_out in ("clipboard", "file") else "clipboard",
+                "clipboard"))
+        try:
+            ann_max_files = int(c.get("annotate_max_files",
+                                      DEFAULTS["annotate_max_files"]))
+        except (TypeError, ValueError):
+            ann_max_files = int(DEFAULTS["annotate_max_files"])
+        self.v_annotate_max_files = tk.IntVar(
+            value=max(1, min(500, ann_max_files)))
+        try:
+            ann_max_age = int(c.get("annotate_max_age_days",
+                                    DEFAULTS["annotate_max_age_days"]))
+        except (TypeError, ValueError):
+            ann_max_age = int(DEFAULTS["annotate_max_age_days"])
+        self.v_annotate_max_age_days = tk.IntVar(
+            value=max(1, min(365, ann_max_age)))
         self._row(f, self.tr("settings.annotate_hotkey"),
                   make_entry(self.v_annotate_hotkey))
         self._bind(f, self.v_annotate_vision,
                    self.tr("settings.annotate_vision"))
+        self._row(f, self.tr("settings.annotate_output"),
+                  self._opt(f, self.v_annotate_output,
+                            list(self._annotate_output_map), width=22))
+        self._row(f, self.tr("settings.annotate_max_files"),
+                  tk.Spinbox(f, from_=1, to=500,
+                             textvariable=self.v_annotate_max_files,
+                             width=6, bg=FIELD_BG, fg=FG,
+                             buttonbackground=FIELD_BG, relief="flat",
+                             insertbackground=FG))
+        self._row(f, self.tr("settings.annotate_max_age_days"),
+                  tk.Spinbox(f, from_=1, to=365,
+                             textvariable=self.v_annotate_max_age_days,
+                             width=6, bg=FIELD_BG, fg=FG,
+                             buttonbackground=FIELD_BG, relief="flat",
+                             insertbackground=FG))
         self._row(f, self.tr("settings.annotate_dir"),
                   make_entry(self.v_annotate_dir))
 
@@ -3152,9 +3346,9 @@ class SettingsWindow:
 
     def _build_system_tab(self, f):
         c = self.cfg
-        self._pane_heading(f, "tabs.system", "settings.sub_system")
+        self._pane_heading(f, "tabs.system", "settings.sub_system", help_key="system")
         # -- tab: system -------------------------------------------------------
-        self._head(f, self.tr("settings.g_paste"))
+        self._head(f, self.tr("settings.g_paste"), help_key="system_paste")
         self.v_paste = tk.StringVar(value=c.get("paste_method", "shift_insert"))
         self._row(f, self.tr("settings.paste"),
             self._opt(f, self.v_paste, ("shift_insert", "ctrl_v"), width=16))
@@ -3170,7 +3364,7 @@ class SettingsWindow:
         self.v_notify_text = tk.BooleanVar(
             value=bool(c.get("notify_text", False)))
         self._bind(f, self.v_notify_text, self.tr("settings.notify_text"))
-        self._head(f, self.tr("sys.g_startup"))
+        self._head(f, self.tr("sys.g_startup"), help_key="system_startup")
         self.v_autostart = tk.BooleanVar(value=bool(c.get("autostart", True)))
         self._bind(f, self.v_autostart, self.tr("settings.autostart_w"))
         btn_setup = tk.Button(f, text=self.tr("settings.onboarding"),
@@ -3183,7 +3377,7 @@ class SettingsWindow:
                              bg="#22262E", fg=FG, relief="flat",
                              activebackground="#2A2F38", cursor="hand2")
         self._full(f, btn_diag)
-        self._head(f, self.tr("settings.g_hook"))
+        self._head(f, self.tr("settings.g_hook"), help_key="system_hook")
         self.v_hook = tk.StringVar(value=str(c.get("hook_command", "")))
         self._row(f, self.tr("settings.hook_command"),
             tk.Entry(f, textvariable=self.v_hook, width=24,
@@ -3193,7 +3387,21 @@ class SettingsWindow:
         self._row(f, self.tr("settings.hook_timeout"),
                   self._scale(f, 1, 30, 1, self.v_hook_timeout))
         self._note(f, self.tr("settings.note_hook"))
-        self._head(f, self.tr("updates.g"))
+        self._head(f, self.tr("settings.g_transform"), help_key="system_transform")
+        self.v_transform = tk.StringVar(value=str(c.get("transform_command", "")))
+        self._row(f, self.tr("settings.transform_command"),
+            tk.Entry(f, textvariable=self.v_transform, width=24,
+                     bg=FIELD_BG, fg=FG, insertbackground=FG, relief="flat"))
+        try:
+            transform_timeout = int(c.get("transform_timeout_s", 5))
+        except (TypeError, ValueError):
+            transform_timeout = int(DEFAULTS["transform_timeout_s"])
+        transform_timeout = max(1, min(30, transform_timeout))
+        self.v_transform_timeout = tk.IntVar(value=transform_timeout)
+        self._row(f, self.tr("settings.transform_timeout"),
+                  self._scale(f, 1, 30, 1, self.v_transform_timeout))
+        self._note(f, self.tr("settings.note_transform"))
+        self._head(f, self.tr("updates.g"), help_key="system_updates")
         self.v_upd = tk.BooleanVar(value=bool(c.get("update_check", True)))
         self._bind(f, self.v_upd, self.tr("updates.auto"))
         self.v_upd_auto = tk.BooleanVar(
@@ -3461,14 +3669,33 @@ class SettingsWindow:
         self.v_opencode_min_words.set(d["opencode_min_words"])
         self.v_opencode_voice_rw.set(d["opencode_voice_rewrite"])
         self.v_opencode_style_file.set(d["opencode_style_file"])
-        self.v_annotate_hotkey.set(d["annotate_hotkey"])
-        self.v_annotate_vision.set(d["annotate_use_opencode_vision"])
-        self.v_annotate_dir.set(d["annotate_dir"])
+        if hasattr(self, "v_annotate_hotkey"):
+            self.v_annotate_hotkey.set(d["annotate_hotkey"])
+            self.v_annotate_vision.set(d["annotate_use_opencode_vision"])
+            self.v_annotate_dir.set(d["annotate_dir"])
+        if hasattr(self, "v_annotate_output"):
+            self.v_annotate_output.set(self._choice_label(
+                self._annotate_output_map, d["annotate_output"], "clipboard"))
+        if hasattr(self, "v_annotate_max_files"):
+            self.v_annotate_max_files.set(int(d["annotate_max_files"]))
+        if hasattr(self, "v_annotate_max_age_days"):
+            self.v_annotate_max_age_days.set(int(d["annotate_max_age_days"]))
+        if hasattr(self, "v_archive_enabled"):
+            self.v_archive_enabled.set(bool(d["archive_enabled"]))
+            self.v_archive_save_raw.set(bool(d["archive_save_raw"]))
+            self.v_archive_layout.set(self._choice_label(
+                self._archive_layout_map, d["archive_layout"],
+                archive_mod.DEFAULT_LAYOUT))
+            self.v_archive_retention.set(self._choice_label(
+                self._archive_retention_map, d["archive_retention"],
+                archive_mod.DEFAULT_RETENTION))
         self.v_upd.set(d["update_check"])
         self.v_upd_auto.set(d["auto_update"] == "auto")
         self.v_upd_h.set(d["update_interval_h"])
         self.v_hook.set(d["hook_command"])
         self.v_hook_timeout.set(d["hook_timeout_s"])
+        self.v_transform.set(d["transform_command"])
+        self.v_transform_timeout.set(d["transform_timeout_s"])
         self.snippets_tab.reset()
         self._reset_profiles()
         self.save_status.configure(text=self.tr("settings.reset_done"))
@@ -3628,16 +3855,25 @@ class SettingsWindow:
 
     # -- app profiles --------------------------------------------------------
     def _profile_fields(self):
-        """The three target fields as one raw profile, cleaned on its own."""
-        return {
+        """The target and optional transform fields as one raw profile."""
+        raw = {
             "name": self.v_profile_name.get(),
             "process": self.v_profile_process.get(),
             "window": self.v_profile_window.get(),
         }
+        transform_cmd = self.v_profile_transform_cmd.get().strip()
+        if transform_cmd:
+            raw["transform_command"] = transform_cmd
+        timeout_raw = self.v_profile_transform_timeout.get().strip()
+        if timeout_raw:
+            with contextlib.suppress(ValueError):
+                raw["transform_timeout_s"] = int(timeout_raw)
+        return raw
 
     def _clear_profile_fields(self):
         for var in (self.v_profile_name, self.v_profile_process,
-                    self.v_profile_window, self.v_profile_from,
+                    self.v_profile_window, self.v_profile_transform_cmd,
+                    self.v_profile_transform_timeout, self.v_profile_from,
                     self.v_profile_to, self.v_profile_trigger,
                     self.v_profile_text):
             var.set("")
@@ -3687,6 +3923,11 @@ class SettingsWindow:
         self.v_profile_name.set(profile["name"])
         self.v_profile_process.set(profile["process"])
         self.v_profile_window.set(profile["window"])
+        self.v_profile_transform_cmd.set(
+            str(profile.get("transform_command") or ""))
+        timeout_val = profile.get("transform_timeout_s")
+        self.v_profile_transform_timeout.set(
+            "" if timeout_val is None else str(timeout_val))
         self._refresh_profile_lists(profile)
 
     def _refresh_profile_lists(self, profile):
@@ -4254,9 +4495,106 @@ class SettingsWindow:
         with contextlib.suppress(tk.TclError):
             self.win.after(1500, self._refresh_ram)
 
+    def _choice_label(self, mapping, code, fallback):
+        for label, value in mapping.items():
+            if value == code:
+                return label
+        for label, value in mapping.items():
+            if value == fallback:
+                return label
+        return fallback
+
+    def _choice_code(self, mapping, var, fallback):
+        return mapping.get(var.get(), fallback)
+
+    def _archive_service_dir(self):
+        svc_dir = getattr(getattr(self, "svc", None), "data_dir", None)
+        return str(svc_dir or DATA_DIR)
+
+    def _set_archive_status(self, text, color="#9FE0A8"):
+        lbl = getattr(self, "archive_status", None)
+        if lbl is not None:
+            with contextlib.suppress(tk.TclError):
+                lbl.configure(text=text, fg=color)
+
+    def _open_local_path(self, path, error_key):
+        opener = getattr(os, "startfile", None)
+        if not callable(opener):
+            self._set_archive_status(self.tr(error_key), "#F2A6A6")
+            return
+        try:
+            opener(path)
+            self._set_archive_status("", "#9FE0A8")
+        except OSError:
+            self._set_archive_status(self.tr(error_key), "#F2A6A6")
+
+    def _open_archive_file(self):
+        layout = archive_mod.normalize_layout(
+            self._choice_code(
+                self._archive_layout_map, self.v_archive_layout,
+                archive_mod.DEFAULT_LAYOUT))
+        path = archive_mod.target_path(
+            self._archive_service_dir(), time.time(), layout)
+        if not os.path.isfile(path):
+            self._set_archive_status(self.tr("archive.empty"), DIM)
+            return
+        self._open_local_path(path, "archive.open_failed")
+
+    def _open_archive_folder(self):
+        layout = archive_mod.normalize_layout(
+            self._choice_code(
+                self._archive_layout_map, self.v_archive_layout,
+                archive_mod.DEFAULT_LAYOUT))
+        root_path = archive_mod.archive_root(
+            self._archive_service_dir(), layout)
+        folder = os.path.dirname(root_path) if layout == "single" else root_path
+        if not os.path.isdir(folder):
+            try:
+                os.makedirs(folder, exist_ok=True)
+            except OSError:
+                self._set_archive_status(
+                    self.tr("archive.open_failed"), "#F2A6A6")
+                return
+        self._open_local_path(folder, "archive.open_failed")
+
+    def _export_archive(self, fmt):
+        ext = f".{fmt}"
+        filetypes = {
+            "md": [("Markdown", "*.md"), ("All files", "*.*")],
+            "txt": [("Text", "*.txt"), ("All files", "*.*")],
+            "csv": [("CSV", "*.csv"), ("All files", "*.*")],
+        }.get(fmt, [("All files", "*.*")])
+        out_path = filedialog.asksaveasfilename(
+            parent=self.win,
+            title=self.tr(f"archive.export_{fmt}"),
+            defaultextension=ext,
+            initialfile=f"vibeforma-archive{ext}",
+            filetypes=filetypes,
+        )
+        if not out_path:
+            return
+        store = archive_mod.PhraseArchive(self._archive_service_dir())
+        try:
+            records = store.iter_records(layout="all")
+            if not records:
+                self._set_archive_status(self.tr("archive.empty"), DIM)
+                return
+            count = store.export_archive(out_path, fmt=fmt, records=records)
+        except (OSError, ValueError):
+            self._set_archive_status(
+                self.tr("archive.export_failed"), "#F2A6A6")
+            return
+        self._set_archive_status(
+            self.tr("archive.export_done", count=count, fmt=fmt.upper()),
+            "#9FE0A8")
+
     def _set_snippets(self, entries):
         """The Snippets tab reports its list; Save writes it to config."""
         self.snippets = entries
+
+    def _set_actions(self, new_actions):
+        """The Voice commands tab reports its actions; Save writes them to config."""
+        self.actions = hook.normalize_actions(new_actions)
 
     def _save(self):
         c = dict(self.cfg)
@@ -4297,10 +4635,23 @@ class SettingsWindow:
         c["app_profiles"] = normalize_app_profiles(self.app_profiles)
         c["model_folders"] = model_folders.normalize(self.model_folders)
         c["snippets"] = snippets.normalize(self.snippets)
+        if hasattr(self, "actions"):
+            c["actions"] = hook.normalize_actions(self.actions)
         c["text_rules"] = bool(self.v_text_rules.get())
         c["hold_to_talk"] = bool(self.v_hold.get())
         c["history"] = bool(self.v_history.get())
         c["history_app"] = bool(self.v_history_app.get())
+        if hasattr(self, "v_archive_enabled"):
+            c["archive_enabled"] = bool(self.v_archive_enabled.get())
+            c["archive_save_raw"] = bool(self.v_archive_save_raw.get())
+            c["archive_layout"] = archive_mod.normalize_layout(
+                self._choice_code(
+                    self._archive_layout_map, self.v_archive_layout,
+                    archive_mod.DEFAULT_LAYOUT))
+            c["archive_retention"] = archive_mod.normalize_retention(
+                self._choice_code(
+                    self._archive_retention_map, self.v_archive_retention,
+                    archive_mod.DEFAULT_RETENTION))
         c["hud"] = bool(self.v_hud.get())
         c["hud_alpha"] = float(self.v_alpha.get())
         c["hud_autogrow"] = bool(self.v_autogrow.get())
@@ -4348,8 +4699,33 @@ class SettingsWindow:
             c["annotate_hotkey"] = self.v_annotate_hotkey.get().strip()
             c["annotate_use_opencode_vision"] = bool(self.v_annotate_vision.get())
             c["annotate_dir"] = self.v_annotate_dir.get().strip()
+            if hasattr(self, "v_annotate_output"):
+                out_val = self._choice_code(
+                    self._annotate_output_map, self.v_annotate_output,
+                    str(DEFAULTS["annotate_output"]))
+                c["annotate_output"] = (
+                    out_val if out_val in ("clipboard", "file") else "clipboard")
+            if hasattr(self, "v_annotate_max_files"):
+                try:
+                    max_files = int(self.v_annotate_max_files.get())
+                except (tk.TclError, ValueError):
+                    max_files = int(DEFAULTS["annotate_max_files"])
+                c["annotate_max_files"] = max(1, min(500, max_files))
+            if hasattr(self, "v_annotate_max_age_days"):
+                try:
+                    max_age = int(self.v_annotate_max_age_days.get())
+                except (tk.TclError, ValueError):
+                    max_age = int(DEFAULTS["annotate_max_age_days"])
+                c["annotate_max_age_days"] = max(1, min(365, max_age))
         c["hook_command"] = self.v_hook.get().strip()
         c["hook_timeout_s"] = int(self.v_hook_timeout.get())
+        if hasattr(self, "v_transform"):
+            c["transform_command"] = self.v_transform.get().strip()
+            try:
+                tf_timeout = int(self.v_transform_timeout.get())
+            except (tk.TclError, ValueError):
+                tf_timeout = int(DEFAULTS["transform_timeout_s"])
+            c["transform_timeout_s"] = max(1, min(30, tf_timeout))
         c["update_check"] = bool(self.v_upd.get())
         c["update_interval_h"] = int(self.v_upd_h.get())
         c["auto_update"] = "auto" if self.v_upd_auto.get() else "notify"

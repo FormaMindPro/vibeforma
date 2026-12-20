@@ -13,6 +13,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
+import help_links
+import i18n
 import meeting_notes
 import meetings
 
@@ -90,6 +92,10 @@ def build_meetings_tab(parent: Any, svc: Any, cfg: dict[str, Any], tr: Any, px: 
         header, text=tr("meetings.status_idle"), font=("Segoe UI", 9),
         fg=DIM, bg=FIELD_BG, padx=px(8), pady=px(2),
     )
+    help_links.make_help_button(
+        header, "meetings", lambda: i18n.resolve(cfg), px,
+        bg=BG, fg=DIM,
+    ).pack(side="right", padx=(px(8), 0))
     status_pill.pack(side="right")
 
     tk.Label(

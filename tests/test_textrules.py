@@ -360,3 +360,75 @@ def test_cleanup_finishes_the_rules_output():
     svc._transcribe_worker(object(), _Recorder())
 
     assert svc.live["draft"] == "\u0412 \u0441\u0435\u043c\u044c"
+
+
+def test_textrules_en_ru_parity():
+    assert len(textrules._TRIGGERS_RU) == 5
+    assert len(textrules._TRIGGERS_EN) == 5
+    assert len(textrules._FAMILIES_RU) == 4
+    assert len(textrules._FAMILIES_EN) == 4
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Meet at six, no, more precisely at seven.", "At seven."),
+    ("Call at six no more precisely at seven.", "At seven."),
+    ("Send the report yesterday, I mean, no, tomorrow.", "Tomorrow."),
+    ("Send the report yesterday I mean no tomorrow.", "Tomorrow."),
+    ("Call at six, well, actually at seven.", "At seven."),
+    ("Call at six well actually at seven.", "At seven."),
+    ("Call mom, sorry, I meant dad.", "Dad."),
+    ("Call mom sorry I meant dad.", "Dad."),
+    ("Call at six, or rather at seven.", "At seven."),
+    ("Hello. Meet at six. No, more precisely at seven.", "Hello. At seven."),
+])
+def test_english_backtrack_triggers(text, expected):
+    assert textrules.backtrack(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "I actually like it.",
+    "It actually worked.",
+    "I didn't know, actually.",
+    "I would rather stay.",
+    "This is rather slow.",
+    "No, more precisely at seven.",
+    "Well, actually I agree.",
+    "We should be more precise.",
+])
+def test_english_backtrack_negative_cases(text):
+    assert textrules.backtrack(text) == text
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Buy: one, bread, two, milk.", "Buy:\n\n1. bread\n2. milk"),
+    ("One, alpha, two, beta, three, gamma.", "1. alpha\n2. beta\n3. gamma"),
+    ("First, buy bread, second, call mom.", "1. buy bread\n2. call mom"),
+    ("First, buy bread. Second, call mom. Third, sleep.",
+     "1. buy bread\n2. call mom\n3. sleep"),
+    ("Firstly, buy bread, secondly, call mom, thirdly, sleep.",
+     "1. buy bread\n2. call mom\n3. sleep"),
+    ("Item one: buy bread, item two: call mom, item three: sleep.",
+     "1. buy bread\n2. call mom\n3. sleep"),
+])
+def test_english_spoken_lists(text, expected):
+    assert textrules.lists(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "One friend of mine, two of his colleagues arrived.",
+    "I bought one ticket and two magazines.",
+    "First impression was strong, second was weak.",
+    "Firstly, I am not hungry.",
+    "Item one: do it.",
+    "One, two, three.",
+    "Two, bread, one, milk.",
+])
+def test_english_spoken_lists_negative_cases(text):
+    assert textrules.lists(text) == text
+
+
+def test_apply_runs_both_english_rules_and_counts_them():
+    text = "Hello. Meet at six, or rather at seven. Buy: one, bread, two, milk."
+    result, count = textrules.apply(text, {"text_rules": True})
+    assert result == "Hello. At seven. Buy:\n\n1. bread\n2. milk"
+    assert count == 2

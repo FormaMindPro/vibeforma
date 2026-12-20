@@ -14,14 +14,24 @@ fires from inside an ordinary sentence.
 """
 from __future__ import annotations
 
+import contextlib
+import math
+import os
 import shlex
 import subprocess
 import sys
+import threading
+import time
 from typing import Any
 
 HOOK_DEFAULT_TIMEOUT_S = 5.0
 HOOK_MIN_TIMEOUT_S = 1.0
 HOOK_MAX_TIMEOUT_S = 30.0
+
+TRANSFORM_DEFAULT_TIMEOUT_S = 5.0
+TRANSFORM_MIN_TIMEOUT_S = 1.0
+TRANSFORM_MAX_TIMEOUT_S = 30.0
+TRANSFORM_MAX_OUTPUT_BYTES = 262144  # 256 KiB
 
 ACTION_KINDS = ("command", "model", "agent")
 MAX_ACTIONS = 200
@@ -95,6 +105,203 @@ def run_hook(command: str, text: str, timeout_s: float, log: Any) -> bool:
         return False
     log.info("Hook exit code: 0")
     return True
+
+
+# -- custom text transform -------------------------------------------------
+def clamp_transform_timeout(value: Any) -> float:
+    """Keep the transform timeout inside 1-30 s; invalid values fall back to 5."""
+    if isinstance(value, bool):
+        return TRANSFORM_DEFAULT_TIMEOUT_S
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        seconds = TRANSFORM_DEFAULT_TIMEOUT_S
+    if not math.isfinite(seconds):
+        seconds = TRANSFORM_DEFAULT_TIMEOUT_S
+    return min(TRANSFORM_MAX_TIMEOUT_S, max(TRANSFORM_MIN_TIMEOUT_S, seconds))
+
+
+def _is_valid_timeout(value: Any) -> bool:
+    if isinstance(value, bool) or value is None:
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def resolve_transform(
+    cfg: dict[str, Any], profile: dict[str, Any] | None
+) -> tuple[str, float]:
+    """Return the effective (command, timeout_s) for a dictation target."""
+    command = str(cfg.get("transform_command") or "").strip()
+    timeout_raw: Any = cfg.get("transform_timeout_s", TRANSFORM_DEFAULT_TIMEOUT_S)
+    if isinstance(profile, dict):
+        prof_cmd = profile.get("transform_command")
+        if isinstance(prof_cmd, str) and prof_cmd.strip():
+            command = prof_cmd.strip()
+        prof_timeout = profile.get("transform_timeout_s")
+        if _is_valid_timeout(prof_timeout):
+            timeout_raw = prof_timeout
+    return command, clamp_transform_timeout(timeout_raw)
+
+
+def _strip_single_trailing_newline(original: str, result: str) -> str:
+    """Drop one newline added by CLI filters when the input did not end with one."""
+    if original.endswith(("\n", "\r")):
+        return result
+    if result.endswith("\r\n"):
+        return result[:-2]
+    if result.endswith("\n"):
+        return result[:-1]
+    return result
+
+
+def run_transform(
+    command: str,
+    text: str,
+    timeout_s: float,
+    log: Any,
+    *,
+    process: str = "",
+    window: str = "",
+    lang: str = "",
+    engine: str = "",
+) -> str:
+    """Run an external stdin->stdout transform, falling back to ``text`` on error.
+
+    The command runs without a shell with UTF-8 stdin and bounded UTF-8 stdout.
+    Context is passed via ``VF_PROCESS``, ``VF_WINDOW``, ``VF_LANG`` and
+    ``VF_ENGINE``. Nothing from ``text`` or stdout is ever logged.
+    """
+    if not (command or "").strip() or not text:
+        return text
+    timeout = clamp_transform_timeout(timeout_s)
+    try:
+        argv = split_command(command)
+    except ValueError as e:
+        log.warning("Transform could not start: %s", e)
+        return text
+    if not argv:
+        return text
+
+    env = dict(os.environ)
+    env["VF_PROCESS"] = str(process or "")
+    env["VF_WINDOW"] = str(window or "")
+    env["VF_LANG"] = str(lang or "")
+    env["VF_ENGINE"] = str(engine or "")
+
+    payload = text.encode("utf-8")
+    started = time.monotonic()
+    deadline = started + timeout
+    try:
+        proc = subprocess.Popen(  # noqa: S603 - shell=False, argv from shlex
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            creationflags=_no_window_flag(),
+        )
+    except (OSError, ValueError) as e:
+        log.warning("Transform could not start: %s", e)
+        return text
+
+    def _kill() -> None:
+        with contextlib.suppress(OSError):
+            proc.kill()
+
+    timed_out = threading.Event()
+
+    def _on_timeout() -> None:
+        timed_out.set()
+        _kill()
+
+    timer = threading.Timer(timeout, _on_timeout)
+    timer.daemon = True
+    timer.start()
+
+    def _write_stdin() -> None:
+        pipe = proc.stdin
+        if pipe is None:
+            return
+        try:
+            pipe.write(payload)
+        except OSError:
+            pass
+        finally:
+            with contextlib.suppress(OSError):
+                pipe.close()
+
+    writer = threading.Thread(target=_write_stdin, daemon=True)
+    writer.start()
+
+    chunks: list[bytes] = []
+    total = 0
+    overflowed = False
+    limit = TRANSFORM_MAX_OUTPUT_BYTES
+    stdout = proc.stdout
+    try:
+        if stdout is not None:
+            while True:
+                remaining = limit - total + 1
+                chunk = stdout.read(min(16384, remaining))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > limit:
+                    overflowed = True
+                    _kill()
+                    break
+                chunks.append(chunk)
+        if overflowed:
+            timer.cancel()
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                proc.wait(timeout=2.0)
+        else:
+            wait_left = max(0.0, deadline - time.monotonic())
+            try:
+                proc.wait(timeout=wait_left)
+            except subprocess.TimeoutExpired:
+                timed_out.set()
+                _kill()
+                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                    proc.wait(timeout=2.0)
+    finally:
+        timer.cancel()
+        if stdout is not None:
+            with contextlib.suppress(OSError):
+                stdout.close()
+        if proc.poll() is None:
+            _kill()
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                proc.wait(timeout=2.0)
+        writer.join(timeout=1.0)
+
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    if overflowed:
+        log.warning("Transform output exceeded %d bytes (elapsed %d ms)", limit, elapsed_ms)
+        return text
+    if timed_out.is_set():
+        log.warning("Transform timed out after %.0f s (elapsed %d ms)", timeout, elapsed_ms)
+        return text
+    if proc.returncode != 0:
+        log.warning("Transform exit code: %s (elapsed %d ms)", proc.returncode, elapsed_ms)
+        return text
+
+    try:
+        result = b"".join(chunks).decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        log.warning("Transform output was not valid UTF-8 (elapsed %d ms)", elapsed_ms)
+        return text
+
+    result = _strip_single_trailing_newline(text, result)
+    if not result.strip():
+        log.warning("Transform returned empty output (elapsed %d ms)", elapsed_ms)
+        return text
+
+    log.info("Transform exit code: 0 (elapsed %d ms)", elapsed_ms)
+    return result
 
 
 # -- voice actions ---------------------------------------------------------

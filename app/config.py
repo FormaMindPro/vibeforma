@@ -1,6 +1,7 @@
 """Configuration: config.json load/save, defaults, device lookup, DLL bootstrap."""
 import contextlib
 import json
+import math
 import os
 import threading
 from typing import Any
@@ -8,7 +9,7 @@ from typing import Any
 import dictionary
 import snippets
 
-VERSION = "0.6.9"
+VERSION = "0.7.0"
 
 SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
 # The service folder holds run.cmd and main.py both in a source checkout
@@ -164,6 +165,10 @@ DEFAULTS = {
     "history": False,                   # keep a local dictation history (opt-in)
     "history_app": False,               # remember the target app in the history
     "history_audio": False,             # keep the WAV of each dictation (opt-in)
+    "archive_enabled": False,           # append-only local JSONL phrase archive (opt-in)
+    "archive_layout": "monthly",        # monthly | single
+    "archive_retention": "365d",        # 30d | 90d | 365d | forever
+    "archive_save_raw": True,           # store pre-transform/pre-rewrite raw_text when changed
     "auto_stop": True,
     "silence_ms": 2000,                 # phrase-closing pause
     "continuous": True,                 # long dictation: no max_record_s cut; chunks at pauses
@@ -187,6 +192,8 @@ DEFAULTS = {
     "http_token": "",                   # required when http_api is on
     "hook_command": "",                 # external command: text on stdin (opt-in)
     "hook_timeout_s": 5,                # hook run limit, kept inside 1-30 s
+    "transform_command": "",            # external stdin->stdout text transform (opt-in)
+    "transform_timeout_s": 5,           # transform run limit, kept inside 1-30 s
     "actions": [],                      # voice actions: whole phrase -> command/model/agent
 
     # File mode: the same engine takes a path, not a microphone.
@@ -256,12 +263,24 @@ MAX_PROFILE_WINDOW = 200
 MAX_PROFILE_OPENCODE_MODEL = 200
 MAX_PROFILE_OPENCODE_PROMPT = 4000
 MAX_PROFILE_OPENCODE_STYLE = 500
+MAX_PROFILE_TRANSFORM_COMMAND = 500
+TRANSFORM_MIN_TIMEOUT_S = 1
+TRANSFORM_MAX_TIMEOUT_S = 30
 _OPENCODE_MODES = ("cleanup", "agent_prompt")
 
 
 def _profile_text(value: object) -> str:
     """A profile string field, stripped; anything else is empty."""
     return value.strip() if isinstance(value, str) else ""
+
+
+def _profile_timeout(value: object) -> int | None:
+    """An optional profile timeout in seconds, clamped to 1-30."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
+        return None
+    return max(TRANSFORM_MIN_TIMEOUT_S, min(TRANSFORM_MAX_TIMEOUT_S, int(value)))
 
 
 def _clean_app_profile(entry: object) -> dict[str, Any] | None:
@@ -300,6 +319,12 @@ def _clean_app_profile(entry: object) -> dict[str, Any] | None:
     oc_style = _profile_text(entry.get("opencode_style_file"))
     if oc_style:
         result["opencode_style_file"] = oc_style[:MAX_PROFILE_OPENCODE_STYLE]
+    transform_cmd = _profile_text(entry.get("transform_command"))
+    if transform_cmd:
+        result["transform_command"] = transform_cmd[:MAX_PROFILE_TRANSFORM_COMMAND]
+    transform_timeout = _profile_timeout(entry.get("transform_timeout_s"))
+    if transform_timeout is not None:
+        result["transform_timeout_s"] = transform_timeout
     return result
 
 

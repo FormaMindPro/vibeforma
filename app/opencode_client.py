@@ -75,16 +75,58 @@ AGENT_PROMPT_INSTRUCTION = (
     "Do not invent requirements, do not answer the prompt, and do not add commentary."
 )
 
+VOICE_REWRITE_TRIGGERS_RU: tuple[str, ...] = (
+    "\u043f\u0435\u0440\u0435\u043f\u0438\u0448\u0438 \u044d\u0442\u043e",
+    "\u043f\u0435\u0440\u0435\u0444\u043e\u0440\u043c\u0443\u043b\u0438\u0440\u0443\u0439 \u044d\u0442\u043e",
+    "\u0441\u0434\u0435\u043b\u0430\u0439 \u044d\u0442\u043e",
+    "\u043e\u0444\u043e\u0440\u043c\u0438 \u044d\u0442\u043e",
+)
+
+VOICE_REWRITE_TRIGGERS_EN: tuple[str, ...] = (
+    "rewrite this",
+    "rephrase this",
+    "make this",
+    "format this",
+)
+
+VOICE_REWRITE_TRIGGERS: tuple[str, ...] = (
+    VOICE_REWRITE_TRIGGERS_RU + VOICE_REWRITE_TRIGGERS_EN
+)
+
+VOICE_PROMPT_TRIGGERS_RU: tuple[str, ...] = (
+    "\u0441\u0434\u0435\u043b\u0430\u0439 \u0438\u0437 \u044d\u0442\u043e\u0433\u043e \u043f\u0440\u043e\u043c\u043f\u0442",
+    "\u043f\u0440\u0435\u0432\u0440\u0430\u0442\u0438 \u044d\u0442\u043e \u0432 \u043f\u0440\u043e\u043c\u043f\u0442",
+    "\u043f\u0440\u0435\u0432\u0440\u0430\u0442\u0438 \u0432 \u043f\u0440\u043e\u043c\u043f\u0442",
+    "\u0432 \u0444\u043e\u0440\u043c\u0430\u0442\u0435 \u043f\u0440\u043e\u043c\u043f\u0442\u0430",
+    "\u0432 \u0432\u0438\u0434\u0435 \u043f\u0440\u043e\u043c\u043f\u0442\u0430",
+    "\u043a\u0430\u043a \u043f\u0440\u043e\u043c\u043f\u0442",
+)
+
+VOICE_PROMPT_TRIGGERS_EN: tuple[str, ...] = (
+    "turn this into a prompt",
+    "convert this into a prompt",
+    "make this a prompt",
+    "in prompt format",
+    "format as a prompt",
+    "as a prompt",
+)
+
+VOICE_PROMPT_TRIGGERS: tuple[str, ...] = (
+    VOICE_PROMPT_TRIGGERS_RU + VOICE_PROMPT_TRIGGERS_EN
+)
+
+
+def _trigger_pattern(phrases: tuple[str, ...]) -> str:
+    ordered = sorted(phrases, key=len, reverse=True)
+    return "|".join(re.escape(p).replace(r"\ ", r"\s+") for p in ordered)
+
+
 _VOICE_REWRITE_RE = re.compile(
     r"^(?P<body>.+?)"
     r"(?:[\.\!\?\;\:\u2014]+|,\s+)\s*"
-    r"(?P<trigger>"
-    r"\u043f\u0435\u0440\u0435\u043f\u0438\u0448\u0438\s+\u044d\u0442\u043e|"
-    r"\u043f\u0435\u0440\u0435\u0444\u043e\u0440\u043c\u0443\u043b\u0438\u0440\u0443\u0439\s+\u044d\u0442\u043e|"
-    r"\u0441\u0434\u0435\u043b\u0430\u0439\s+\u044d\u0442\u043e|"
-    r"\u043e\u0444\u043e\u0440\u043c\u0438\s+\u044d\u0442\u043e|"
-    r"rewrite\s+this|"
-    r"rephrase\s+this"
+    r"(?:"
+    rf"(?P<prompt_trigger>{_trigger_pattern(VOICE_PROMPT_TRIGGERS)})|"
+    rf"(?P<trigger>{_trigger_pattern(VOICE_REWRITE_TRIGGERS)})"
     r")"
     r"(?:[\s,:\u2014-]+(?P<inst>.+))?[\.\!\?]*$",
     re.IGNORECASE | re.DOTALL,
@@ -651,7 +693,9 @@ def split_voice_rewrite(text: str) -> tuple[str, str] | None:
     """Split a trailing spoken rewrite command from dictated text.
 
     Recognizes explicit imperative triggers after punctuation (for example
-    ``... . Rewrite this as a bullet list`` or RU ``... . \u041f\u0435\u0440\u0435\u043f\u0438\u0448\u0438 \u044d\u0442\u043e \u043f\u043e\u043a\u043e\u0440\u043e\u0447\u0435``).
+    ``... . Rewrite this as a bullet list`` or RU ``... . \u041f\u0435\u0440\u0435\u043f\u0438\u0448\u0438 \u044d\u0442\u043e \u043f\u043e\u043a\u043e\u0440\u043e\u0447\u0435``),
+    as well as direct prompt-format triggers (for example
+    ``... . Turn this into a prompt`` or RU ``... . \u041a\u0430\u043a \u043f\u0440\u043e\u043c\u043f\u0442``).
     Returns ``(body, instruction)`` or ``None`` when no command is present.
     """
     raw = text.strip()
@@ -661,12 +705,14 @@ def split_voice_rewrite(text: str) -> tuple[str, str] | None:
     if match is None:
         return None
     body = match.group("body").strip()
-    inst = (match.group("inst") or "").strip().rstrip(".!?").strip()
+    extra = (match.group("inst") or "").strip().rstrip(".!?").strip()
     if not body:
         return None
-    if not inst:
-        inst = "Improve clarity and structure."
-    return body, inst
+    if match.group("prompt_trigger"):
+        if extra:
+            return body, f"{AGENT_PROMPT_INSTRUCTION}\nAdditional user direction: {extra}"
+        return body, AGENT_PROMPT_INSTRUCTION
+    return body, extra or "Improve clarity and structure."
 
 
 def load_style_guide(path: str, *, max_bytes: int = MAX_STYLE_BYTES) -> str:

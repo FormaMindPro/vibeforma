@@ -1,4 +1,5 @@
 """Statistics: daily counters, atomic storage and the service hook."""
+import csv
 import inspect
 import json
 import os
@@ -232,6 +233,110 @@ def test_table_rows_show_the_newest_thirty_days():
     assert len(rows) == stats_ui.SHOWN_DAYS
     assert rows[0][0] == (start + timedelta(days=31)).isoformat()
     assert rows[-1][0] == (start + timedelta(days=2)).isoformat()
+
+
+def test_range_options_define_30d_90d_and_all():
+    assert stats_ui.RANGE_OPTIONS == (("30d", 30), ("90d", 90), ("all", 0))
+
+
+def test_table_rows_zero_and_none_return_all_days_newest_first():
+    start = date(2026, 1, 1)
+    days = [{"date": (start + timedelta(days=i)).isoformat(),
+             "dictations": i + 1, "words": 2, "chars": 3, "seconds": 4.0}
+            for i in range(105)]
+
+    rows_zero = stats_ui.table_rows({"days": days}, limit=0)
+    rows_none = stats_ui.table_rows({"days": days}, limit=None)
+
+    assert len(rows_zero) == 105
+    assert rows_zero == rows_none
+    assert rows_zero[0][0] == (start + timedelta(days=104)).isoformat()
+    assert rows_zero[-1][0] == start.isoformat()
+
+
+def test_table_rows_limit_90_returns_newest_ninety_days():
+    start = date(2026, 1, 1)
+    days = [{"date": (start + timedelta(days=i)).isoformat(),
+             "dictations": 1, "words": 2, "chars": 3, "seconds": 4.0}
+            for i in range(105)]
+
+    rows = stats_ui.table_rows({"days": days}, limit=90)
+
+    assert len(rows) == 90
+    assert rows[0][0] == (start + timedelta(days=104)).isoformat()
+    assert rows[-1][0] == (start + timedelta(days=15)).isoformat()
+
+
+def test_export_stats_csv_writes_atomic_utf8_and_returns_count(tmp_path):
+    out = tmp_path / "nested" / "stats.csv"
+    data = {"days": [
+        {"date": "2026-11-20", "dictations": 1, "words": 2, "chars": 10,
+         "seconds": 3.25},
+        {"date": "2026-11-21", "dictations": 4, "words": 8, "chars": 40,
+         "seconds": 12.5},
+        {"date": "2026-11-22", "dictations": 2, "words": 5, "chars": 21,
+         "seconds": 7.0},
+    ]}
+
+    count = stats_ui.export_stats_csv(data, out)
+
+    assert count == 3
+    assert out.exists()
+    assert list(out.parent.glob("*.tmp")) == []
+    with out.open(encoding="utf-8", newline="") as handle:
+        parsed = list(csv.reader(handle))
+    assert parsed == [
+        ["date", "dictations", "words", "chars", "seconds"],
+        ["2026-11-22", "2", "5", "21", "7.0"],
+        ["2026-11-21", "4", "8", "40", "12.5"],
+        ["2026-11-20", "1", "2", "10", "3.25"],
+    ]
+
+
+def test_export_stats_csv_respects_limit_and_sanitizes_formulas(tmp_path):
+    out = tmp_path / "safe.csv"
+    data = {"days": [
+        {"date": "2026-11-19", "dictations": 1, "words": 1, "chars": 1,
+         "seconds": 1.0},
+        {"date": "@SUM(A1)", "dictations": -3, "words": "bad", "chars": 5,
+         "seconds": -2.0},
+        {"date": "=CMD|' /C calc'!A0", "dictations": 2, "words": 3, "chars": 9,
+         "seconds": 4.1234},
+    ]}
+
+    count = stats_ui.export_stats_csv(data, out, limit=2)
+
+    assert count == 2
+    with out.open(encoding="utf-8", newline="") as handle:
+        parsed = list(csv.reader(handle))
+    assert parsed == [
+        ["date", "dictations", "words", "chars", "seconds"],
+        ["'=CMD|' /C calc'!A0", "2", "3", "9", "4.123"],
+        ["'@SUM(A1)", "0", "0", "5", "0.0"],
+    ]
+
+
+def test_build_stats_tab_signature_keeps_backwards_compatibility():
+    sig = inspect.signature(stats_ui.build_stats_tab)
+    params = list(sig.parameters)
+    assert params[:5] == ["parent", "tr", "px", "store", "cfg"]
+    assert sig.parameters["cfg"].default is None
+    assert sig.parameters["open_file"].default is None
+    assert sig.parameters["export_csv"].default is None
+
+
+def test_translation_fallback_handles_missing_keys():
+    assert stats_ui._t(lambda k: k, "stats.open_file", "Open stats.json") == (
+        "Open stats.json"
+    )
+    assert stats_ui._t(
+        lambda k: "OK" if k == "stats.open_file" else k,
+        "stats.open_file",
+        "Open stats.json",
+    ) == "OK"
+    assert stats_ui._t(
+        lambda k: k, "stats.export_done", "Exported {count} days.", count=7
+    ) == "Exported 7 days."
 
 
 # -- service hook ----------------------------------------------------------

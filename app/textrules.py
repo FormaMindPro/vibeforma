@@ -12,21 +12,34 @@ stays ASCII (project rule).
 """
 import re
 
-# Spoken correction triggers, Russian, as regex fragments; word boundaries are
-# added around the whole alternation.
-_TRIGGERS = (
+# Spoken correction triggers (5 RU + 5 EN, 1:1 parity) as regex fragments;
+# word boundaries are added around the whole alternation.
+_TRIGGERS_RU = (
     # no, more precisely
     "\u043d\u0435\u0442\\s*,?\\s*\u0442\u043e\u0447\u043d\u0435\u0435",
-    # that is, no
+    # I mean, no (lit. that is, no)
     "\u0442\u043e\\s+\u0435\u0441\u0442\u044c\\s+\u043d\u0435\u0442",
-    # actually (with the hyphen)
+    # well, actually (with the hyphen)
     "\u0432\u043e\u043e\u0431\u0449\u0435\\s*-\\s*\u0442\u043e",
     # sorry, I meant
     "\u043f\u0440\u043e\u0441\u0442\u0438\\s*,?\\s*\u044f\\s+\u0438\u043c\u0435\u043b"
     "\\s+\u0432\\s+\u0432\u0438\u0434\u0443",
-    # rather
+    # or rather
     "\u0432\u0435\u0440\u043d\u0435\u0435",
 )
+_TRIGGERS_EN = (
+    # no, more precisely
+    r"no\s*,?\s*more\s+precisely",
+    # I mean, no
+    r"i\s+mean\s*,?\s*no",
+    # well, actually (requires "well" so ordinary prose like "I actually like it" stays intact)
+    r"well\s*,?\s*actually",
+    # sorry, I meant
+    r"sorry\s*,?\s*i\s+meant",
+    # or rather (requires "or" so ordinary prose like "I would rather stay" stays intact)
+    r"or\s+rather",
+)
+_TRIGGERS = _TRIGGERS_RU + _TRIGGERS_EN
 _TRIGGER_RX = re.compile(
     r"(?<!\w)(?:" + "|".join(_TRIGGERS) + r")(?!\w)", re.IGNORECASE)
 
@@ -37,10 +50,11 @@ _LEADING_NOISE = re.compile(r"^[\s,.;:!?\u2026\u2014\u2013-]+")
 _WORD_RX = re.compile(r"\w")
 _MAX_PASSES = 8
 
-# Speech phrases that introduce a list item. Each family starts at the first
-# item and may run up to three; "strict" families also need punctuation after
-# the marker, so "one friend of mine" never becomes a list.
-_FAMILIES = (
+# Speech phrases that introduce a list item (4 RU + 4 EN, 1:1 parity).
+# Each family starts at the first item and may run up to three; "strict"
+# families also need punctuation after the marker, so "one friend of mine"
+# never becomes a list.
+_FAMILIES_RU = (
     # one, two, three
     (True, (
         "\u043e\u0434\u0438\u043d|\u043e\u0434\u043d\u0430",
@@ -53,7 +67,7 @@ _FAMILIES = (
         "\u0432\u0442\u043e\u0440\u043e\u0435",
         "\u0442\u0440\u0435\u0442\u044c\u0435",
     )),
-    # first(ly), second(ly), third(ly)
+    # firstly, secondly, thirdly
     (False, (
         "\u0432\u043e[\\s-]?\u043f\u0435\u0440\u0432\u044b\u0445",
         "\u0432\u043e[\\s-]?\u0432\u0442\u043e\u0440\u044b\u0445",
@@ -66,6 +80,17 @@ _FAMILIES = (
         "\u043f\u0443\u043d\u043a\u0442\\s+\u0442\u0440\u0438",
     )),
 )
+_FAMILIES_EN = (
+    # one, two, three
+    (True, ("one", "two", "three")),
+    # first, second, third
+    (True, ("first", "second", "third")),
+    # firstly, secondly, thirdly
+    (False, ("firstly", "secondly", "thirdly")),
+    # item one, item two, item three
+    (False, (r"item\s+one", r"item\s+two", r"item\s+three")),
+)
+_FAMILIES = _FAMILIES_RU + _FAMILIES_EN
 # Where a marker may stand: at the text start or after a phrase boundary.
 _PHRASE_LEAD = ".!?;:,\n\u2026"
 # Space characters that do not start a new line.

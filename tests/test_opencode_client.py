@@ -622,3 +622,181 @@ def test_extract_assistant_text_stops_on_empty_completed_message() -> None:
         ]
     }
     assert opencode_client._extract_assistant_text(pending) is None
+
+
+def test_voice_trigger_language_parity() -> None:
+    assert len(opencode_client.VOICE_REWRITE_TRIGGERS_RU) == 4
+    assert len(opencode_client.VOICE_REWRITE_TRIGGERS_EN) == 4
+    assert opencode_client.VOICE_REWRITE_TRIGGERS == (
+        opencode_client.VOICE_REWRITE_TRIGGERS_RU
+        + opencode_client.VOICE_REWRITE_TRIGGERS_EN
+    )
+    assert len(opencode_client.VOICE_PROMPT_TRIGGERS_RU) == 6
+    assert len(opencode_client.VOICE_PROMPT_TRIGGERS_EN) == 6
+    assert opencode_client.VOICE_PROMPT_TRIGGERS == (
+        opencode_client.VOICE_PROMPT_TRIGGERS_RU
+        + opencode_client.VOICE_PROMPT_TRIGGERS_EN
+    )
+
+
+def test_locale_presets_and_triggers_match_runtime() -> None:
+    locales_dir = Path(APP_DIR) / "locales"
+    en = json.loads((locales_dir / "en.json").read_text(encoding="utf-8"))
+    ru = json.loads((locales_dir / "ru.json").read_text(encoding="utf-8"))
+    assert tuple(en[f"commands.oc_base_{i}"] for i in range(1, 5)) == (
+        opencode_client.VOICE_REWRITE_TRIGGERS_EN
+    )
+    assert tuple(ru[f"commands.oc_base_{i}"] for i in range(1, 5)) == (
+        opencode_client.VOICE_REWRITE_TRIGGERS_RU
+    )
+    assert tuple(en[f"commands.oc_prompt_{i}"] for i in range(1, 7)) == (
+        opencode_client.VOICE_PROMPT_TRIGGERS_EN
+    )
+    assert tuple(ru[f"commands.oc_prompt_{i}"] for i in range(1, 7)) == (
+        opencode_client.VOICE_PROMPT_TRIGGERS_RU
+    )
+    for i in range(1, 7):
+        assert opencode_client.split_voice_rewrite(en[f"commands.preset_{i}"]) is not None
+        assert opencode_client.split_voice_rewrite(ru[f"commands.preset_{i}"]) is not None
+
+
+@pytest.mark.parametrize(
+    ("trigger", "sep"),
+    [
+        ("\u043f\u0435\u0440\u0435\u043f\u0438\u0448\u0438 \u044d\u0442\u043e", ". "),
+        (
+            "\u043f\u0435\u0440\u0435\u0444\u043e\u0440\u043c\u0443\u043b\u0438\u0440\u0443\u0439 \u044d\u0442\u043e",
+            ", ",
+        ),
+        ("\u0441\u0434\u0435\u043b\u0430\u0439 \u044d\u0442\u043e", "; "),
+        ("\u043e\u0444\u043e\u0440\u043c\u0438 \u044d\u0442\u043e", ": "),
+        ("rewrite this", "! "),
+        ("rephrase this", " \u2014 "),
+        ("make this", ". "),
+        ("format this", ", "),
+    ],
+)
+def test_split_voice_rewrite_existing_generic_triggers(trigger: str, sep: str) -> None:
+    text = f"Fix the bug{sep}{trigger}."
+    assert opencode_client.split_voice_rewrite(text) == (
+        "Fix the bug",
+        "Improve clarity and structure.",
+    )
+    text_with_inst = f"Fix the bug{sep}{trigger} shorter."
+    assert opencode_client.split_voice_rewrite(text_with_inst) == (
+        "Fix the bug",
+        "shorter",
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "sep", "trigger", "qualifier"),
+    [
+        (
+            "\u0418\u0441\u043f\u0440\u0430\u0432\u044c \u043a\u043d\u043e\u043f\u043a\u0443",
+            ". ",
+            "\u0441\u0434\u0435\u043b\u0430\u0439 \u0438\u0437 \u044d\u0442\u043e\u0433\u043e \u043f\u0440\u043e\u043c\u043f\u0442",
+            "",
+        ),
+        (
+            "\u0418\u0441\u043f\u0440\u0430\u0432\u044c \u043a\u043d\u043e\u043f\u043a\u0443",
+            ", ",
+            "\u043f\u0440\u0435\u0432\u0440\u0430\u0442\u0438 \u044d\u0442\u043e \u0432 \u043f\u0440\u043e\u043c\u043f\u0442",
+            "\u0434\u043b\u044f \u0430\u0433\u0435\u043d\u0442\u0430",
+        ),
+        (
+            "\u0418\u0441\u043f\u0440\u0430\u0432\u044c \u043a\u043d\u043e\u043f\u043a\u0443",
+            ". ",
+            "\u043f\u0440\u0435\u0432\u0440\u0430\u0442\u0438 \u0432 \u043f\u0440\u043e\u043c\u043f\u0442",
+            "",
+        ),
+        (
+            "\u0418\u0441\u043f\u0440\u0430\u0432\u044c \u043a\u043d\u043e\u043f\u043a\u0443",
+            ": ",
+            "\u0432 \u0444\u043e\u0440\u043c\u0430\u0442\u0435 \u043f\u0440\u043e\u043c\u043f\u0442\u0430",
+            "\u0434\u043b\u044f \u0430\u0433\u0435\u043d\u0442\u0430",
+        ),
+        (
+            "\u0418\u0441\u043f\u0440\u0430\u0432\u044c \u043a\u043d\u043e\u043f\u043a\u0443",
+            "; ",
+            "\u0432 \u0432\u0438\u0434\u0435 \u043f\u0440\u043e\u043c\u043f\u0442\u0430",
+            "",
+        ),
+        (
+            "\u0418\u0441\u043f\u0440\u0430\u0432\u044c \u043a\u043d\u043e\u043f\u043a\u0443",
+            " \u2014 ",
+            "\u043a\u0430\u043a \u043f\u0440\u043e\u043c\u043f\u0442",
+            "\u0434\u043b\u044f \u0430\u0433\u0435\u043d\u0442\u0430",
+        ),
+        ("Fix button", ". ", "turn this into a prompt", ""),
+        ("Fix button", ". ", "turn this into a prompt", "for a coding agent"),
+        ("Fix button", ", ", "convert this into a prompt", "for an agent"),
+        ("Fix button", ", ", "make this a prompt", "for Claude"),
+        ("Fix button", ": ", "in prompt format", ""),
+        ("Fix button", "! ", "format as a prompt", ""),
+        ("Fix button", ": ", "as a prompt", "for a coding agent"),
+        ("Fix button", ", ", "as a prompt", ""),
+    ],
+)
+def test_split_voice_rewrite_direct_prompt_triggers(
+    body: str, sep: str, trigger: str, qualifier: str
+) -> None:
+    suffix = f" {qualifier}" if qualifier else ""
+    text = f"{body}{sep}{trigger.capitalize()}{suffix}."
+    result = opencode_client.split_voice_rewrite(text)
+    assert result is not None
+    got_body, got_inst = result
+    assert got_body == body
+    assert "Goal, Constraints, Done criteria, Open questions" in got_inst
+    assert "exact original language" in got_inst
+    assert "Do not invent requirements" in got_inst
+    assert "do not answer the prompt" in got_inst
+    if qualifier:
+        assert qualifier in got_inst
+    else:
+        assert got_inst == opencode_client.AGENT_PROMPT_INSTRUCTION
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\u041d\u0443\u0436\u043d\u043e \u043d\u0430\u043f\u0438\u0441\u0430\u0442\u044c \u043f\u0440\u043e\u043c\u043f\u0442 \u0434\u043b\u044f \u0430\u0433\u0435\u043d\u0442\u0430 \u0438 \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u0435\u0433\u043e.",
+        "\u041f\u0440\u043e\u0432\u0435\u0440\u044c \u043f\u0440\u043e\u043c\u043f\u0442.",
+        "\u041e\u0444\u043e\u0440\u043c\u0438 \u044d\u0442\u043e \u043a\u0430\u043a \u043f\u0440\u043e\u043c\u043f\u0442 \u0431\u0435\u0437 \u0437\u043d\u0430\u043a\u0430 \u043f\u0440\u0435\u043f\u0438\u043d\u0430\u043d\u0438\u044f.",
+        "Fix button, as a prompter.",
+        "We should format as a prompt later without punctuation",
+        "Check the prompt. Does it work?",
+        "This draft works as a prompt for testing.",
+    ],
+)
+def test_split_voice_rewrite_negative_prompt_cases(text: str) -> None:
+    assert opencode_client.split_voice_rewrite(text) is None
+
+
+def test_rewrite_dictation_short_phrase_with_direct_prompt_trigger(tmp_path: Path) -> None:
+    state = _MockOpenCodeState()
+    server, port = _make_server(state)
+    try:
+        _write_reg(tmp_path, "service.json", port, state)
+        cfg: dict[str, Any] = {
+            "opencode_enabled": True,
+            "opencode_state_dir": str(tmp_path),
+            "opencode_min_words": 20,
+            "opencode_voice_rewrite": True,
+            "opencode_mode": "cleanup",
+        }
+        out, changed = opencode_client.rewrite_dictation(
+            "fix button. as a prompt for Claude",
+            cfg,
+        )
+        assert out == "Cleaned output."
+        assert changed is True
+        sent = next(r[2] for r in state.requests if r[0] == "POST")
+        assert sent is not None
+        prompt = sent["prompt"]
+        assert "Goal, Constraints, Done criteria, Open questions" in prompt
+        assert "for Claude" in prompt
+        assert prompt.endswith("Dictation:\nfix button")
+    finally:
+        server.shutdown()
+        server.server_close()

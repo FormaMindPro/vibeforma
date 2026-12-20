@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
 
+import archive
 import dictionary
 import engine_catalog
 import errors
@@ -434,6 +435,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         self._history_total = 0
         self._history_saved_wav: bytes | None = None
         self._draft_wav: bytes | None = None
+        self._draft_archive_meta: tuple[str, str] = ("", "raw")
         self.pending_update = None
         self.update_check_state = "idle"
         self.update_check_tag = ""
@@ -449,6 +451,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         self._pending_model = ""
         self.panel_request = threading.Event()
         self.history = history.History(history.history_path(DATA_DIR))
+        self.archive = archive.PhraseArchive(DATA_DIR)
         if "history_audio" in self.cfg and not self.cfg.get("history_audio"):
             # Off means off across restarts too: no sound from an earlier run
             # outlives the option. A partial config (an embedder, a test) does
@@ -1760,6 +1763,17 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             text, cleanup_hits = textclean.apply(text, self.cfg)
             if cleanup_hits:
                 self.log.info("Text cleanup: %d change(s)", cleanup_hits)
+            archive_raw_text = text
+            archive_mode = "raw"
+            # Optional user transform command (stdin -> stdout): runs after
+            # dictionary, rules, snippets, and local cleanup, and before
+            # optional OpenCode rewrite. Falls back to input on any error.
+            text = self._apply_transform(text, profile)
+            if text != archive_raw_text:
+                archive_mode = "transform"
+            if self._cancel_evt.is_set():
+                self._discard_cancelled()
+                return
             # Optional OpenCode V2 rewrite (Hex-compatible local service).
             # Runs only when opted in globally or by the matched app profile,
             # and fails open to the pre-rewrite text on error, timeout, or cancel.
@@ -1791,6 +1805,15 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                     log=self.log,
                 )
                 if oc_changed:
+                    oc_mode = ""
+                    if isinstance(profile, dict):
+                        cand = str(profile.get("opencode_mode") or "").strip().lower()
+                        if cand in ("cleanup", "agent_prompt"):
+                            oc_mode = cand
+                    if not oc_mode:
+                        cand = str(self.cfg.get("opencode_mode") or "cleanup").strip().lower()
+                        oc_mode = cand if cand in ("cleanup", "agent_prompt") else "cleanup"
+                    archive_mode = oc_mode
                     self.log.info("OpenCode rewrite: applied")
                 if self._cancel_evt.is_set():
                     self._discard_cancelled()
@@ -1846,6 +1869,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             draft_wav = self._panel_wav(buf, wav, doubtful and not tail_only)
             if self._panel_mode:
                 self._panel_mode = False
+                self._draft_archive_meta = (archive_raw_text, archive_mode)
                 if annotate_image is not None:
                     import insert as insert_mod
                     insert_mod.copy_image(annotate_image, log=self.log)
@@ -1856,6 +1880,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             if transcript.needs_review(rows):
                 self.log.info("Low confidence — the phrase waits in the "
                               "panel draft")
+                self._draft_archive_meta = (archive_raw_text, archive_mode)
                 if annotate_image is not None:
                     import insert as insert_mod
                     insert_mod.copy_image(annotate_image, log=self.log)
@@ -1871,6 +1896,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                 # another: never a silent paste and never a dialog — the text
                 # waits in the panel draft.
                 self.log.info("Target window changed — draft in the panel")
+                self._draft_archive_meta = (archive_raw_text, archive_mode)
                 if annotate_image is not None:
                     insert_mod.copy_image(annotate_image, log=self.log)
                 self._show_draft(text, wav=draft_wav,
@@ -1899,6 +1925,12 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             self.live["level"] = 0.0
             if result == insert_mod.RESULT_COPIED:
                 self._remember(text, way=history.WAY_COPY, wav=wav)
+                self._archive_record(
+                    text,
+                    way=history.WAY_COPY,
+                    raw_text=archive_raw_text,
+                    mode=archive_mode,
+                )
                 self.set_last(self.tr("notify.copied"))
                 if self.tray:
                     self.tray.notify(self.tr("notify.copied"))
@@ -1913,6 +1945,12 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                     "prev_known": bool(undo_state.get("prev_known")),
                 }
                 self._remember(text, wav=wav)
+                self._archive_record(
+                    text,
+                    way=history.WAY_INSERT,
+                    raw_text=archive_raw_text,
+                    mode=archive_mode,
+                )
                 if action is None:
                     # A failed action already spent this phrase on its own
                     # command: never hand the same command the text again.
@@ -1939,6 +1977,41 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             self._app_profile_ready = False
             if self._running:
                 self._set_state(STATE_IDLE)
+
+    def _archive_record(
+        self,
+        text: str,
+        *,
+        way: str = history.WAY_INSERT,
+        raw_text: str = "",
+        mode: str = "raw",
+    ) -> None:
+        """Append one finalized dictation to the local JSONL archive (opt-in)."""
+        if not self.cfg.get("archive_enabled", False):
+            return
+        store = getattr(self, "archive", None)
+        if store is None:
+            return
+        app = (
+            str(getattr(self, "_target_title", "") or "")
+            if self.cfg.get("history_app", False)
+            else ""
+        )
+        engine = ""
+        with contextlib.suppress(Exception):
+            engine = str(self.current_engine() or "")
+        with contextlib.suppress(Exception):
+            store.record(
+                text,
+                way=way,
+                app=app,
+                engine=engine,
+                mode=mode,
+                raw_text=raw_text,
+                layout=self.cfg.get("archive_layout", archive.DEFAULT_LAYOUT),
+                retention=self.cfg.get("archive_retention", archive.DEFAULT_RETENTION),
+                save_raw=bool(self.cfg.get("archive_save_raw", True)),
+            )
 
     def _count_dictation(self, text: str) -> None:
         """Add one finished phrase to the local counters, once per dictation.
@@ -2009,6 +2082,40 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         if wav is not None or not needed:
             return wav
         return self._take_wav(buf)
+
+    def _apply_transform(
+        self,
+        text: str,
+        profile: dict[str, Any] | None,
+    ) -> str:
+        """Run optional stdin -> stdout transform command for the active profile."""
+        import hook as hook_mod
+        command, timeout_s = hook_mod.resolve_transform(
+            self.cfg, profile if isinstance(profile, dict) else None
+        )
+        if not command or not text:
+            return text
+        process = ""
+        window = str(getattr(self, "_target_title", "") or "")
+        hwnd = getattr(self, "_target_hwnd", None)
+        if hwnd:
+            import insert as insert_mod
+            with contextlib.suppress(Exception):
+                process, title = insert_mod.window_identity(hwnd)
+                if title:
+                    window = title
+        lang = str(self.cfg.get("language") or "")
+        engine = str(self.cfg.get("engine") or self.cfg.get("model") or "")
+        return hook_mod.run_transform(
+            command,
+            text,
+            timeout_s,
+            self.log,
+            process=process,
+            window=window,
+            lang=lang,
+            engine=engine,
+        )
 
     def _run_hook(self, text: str) -> None:
         """Hand the final text to the user's command in a daemon thread.
@@ -2153,6 +2260,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         self.live["draft"] = ""
         self.live["draft_uncertain"] = []
         self._draft_wav = None
+        self._draft_archive_meta = ("", "raw")
         self._clear_draft_offers()
         self._touch_draft()
 
@@ -2584,7 +2692,14 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         if self.cfg.get("clipboard_exclude_history", True):
             insert_mod.exclude_from_clipboard_history()
         wav = getattr(self, "_draft_wav", None)
+        draft_raw, draft_mode = getattr(self, "_draft_archive_meta", ("", "raw"))
         self._remember(text, way=history.WAY_COPY, wav=wav)
+        self._archive_record(
+            text,
+            way=history.WAY_COPY,
+            raw_text=draft_raw,
+            mode=draft_mode,
+        )
         self._forget_draft()
         message = self.tr("history.copied")
         self.set_last(message)
@@ -2640,6 +2755,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                     self.tray.notify(message)
                 return
             wav = self._draft_wav
+            draft_raw, draft_mode = getattr(self, "_draft_archive_meta", ("", "raw"))
             self._forget_draft()
             self._target_hwnd = target_hwnd
             self._target_title = title or ""
@@ -2651,6 +2767,12 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                 "prev_known": bool(undo_state.get("prev_known")),
             }
             self._remember(text, wav=wav)
+            self._archive_record(
+                text,
+                way=history.WAY_INSERT,
+                raw_text=draft_raw,
+                mode=draft_mode,
+            )
             message = self.inserted_message(text)
             self.set_last(message)
             if self.tray:
@@ -2735,7 +2857,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         model = str(model_id or self.cfg.get("gigaam_model")
                     or engine_catalog.DEFAULT_GIGAAM_MODEL).strip()
         # No checkpoint on disk means no engine is even built: the loader
-        # path that would fetch 1.57 GB is never reached (boundaries §7).
+        # path that would fetch 1.57 GB is never reached.
         if not model_files.weights_ready(model, MODELS_DIR):
             raise gigaam_files.ModelUnavailable(model)
         base = self.acquire(engine_catalog.GIGAAM, model)
@@ -3140,6 +3262,21 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                       send: Any) -> dict[str, Any]:
         """One CLI call over the pipe: submit, stream progress, answer."""
         command = str(request.get("command") or "")
+        if command == "start":
+            return self._pipe_start_request()
+        if command == "stop":
+            return self._pipe_stop_request()
+        if command == "meeting_start":
+            title = str(request.get("title") or "").strip()
+            return self._pipe_meeting_result(self.start_meeting(title=title))
+        if command == "meeting_pause":
+            return self._pipe_meeting_result(self.pause_meeting())
+        if command == "meeting_resume":
+            return self._pipe_meeting_result(self.resume_meeting())
+        if command == "meeting_stop":
+            return self._pipe_meeting_result(self.stop_meeting())
+        if command == "meeting_status":
+            return {"event": "done", "ok": True, **dict(self.meeting_status())}
         if command == "transcribe":
             return self._transcribe_file_request(request, send)
         if command == "transcribe_folder":
@@ -3148,6 +3285,47 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             return self._cancel_batch_request(request)
         return {"event": "error", "ok": False, "code": 2,
                 "error": "unknown command"}
+
+    def _pipe_start_request(self) -> dict[str, Any]:
+        """Idempotent CLI start: begin dictation only when idle and ready."""
+        st = self.state
+        if st == STATE_RECORDING:
+            return {"event": "done", "ok": True, "state": st, "changed": False}
+        if st == STATE_LOADING:
+            return {"event": "error", "ok": False, "code": 1, "loading": True,
+                    "state": st, "error": "the model is loading"}
+        if st != STATE_IDLE:
+            return {"event": "error", "ok": False, "code": 1, "state": st,
+                    "error": f"service is busy ({st})"}
+        meeting: Any = getattr(self, "_meeting_session", None)
+        if meeting is not None and getattr(meeting, "state", "") != "paused":
+            return {"event": "error", "ok": False, "code": 1, "state": st,
+                    "error": "a meeting is recording"}
+        self._panel_mode = False
+        self.start_recording()
+        now_state = self.state
+        if now_state != STATE_RECORDING:
+            return {"event": "error", "ok": False, "code": 1, "state": now_state,
+                    "error": "failed to start recording"}
+        return {"event": "done", "ok": True, "state": now_state, "changed": True}
+
+    def _pipe_stop_request(self) -> dict[str, Any]:
+        """Idempotent CLI stop: end dictation if currently recording."""
+        st = self.state
+        if st != STATE_RECORDING:
+            return {"event": "done", "ok": True, "state": st, "changed": False}
+        self.stop_recording("cli")
+        return {"event": "done", "ok": True, "state": self.state, "changed": True}
+
+    def _pipe_meeting_result(self, raw: dict[str, Any]) -> dict[str, Any]:
+        """Normalize a meeting controller result into a pipe response."""
+        result = dict(raw)
+        ok = bool(result.get("ok"))
+        result["ok"] = ok
+        result["event"] = "done" if ok else "error"
+        if not ok:
+            result.setdefault("code", 1)
+        return result
 
     def _transcribe_file_request(self, request: dict[str, Any],
                                  send: Any) -> dict[str, Any]:
