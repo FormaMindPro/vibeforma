@@ -39,7 +39,7 @@ from install_core import (
 )
 
 ALL_MODEL_IDS = ", ".join(entry.id for entry in LANGUAGE_MODELS)
-DEFAULT_VOICESTUDIO_URL = "http://127.0.0.1:8000/v1"
+DEFAULT_VOICESTUDIO_URL = "http://127.0.0.1:3900"
 
 
 def default_models():

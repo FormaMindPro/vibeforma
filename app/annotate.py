@@ -1427,14 +1427,15 @@ def run_interactive_overlay(
 
         hint_bar = tk.Frame(root, bg=BAR_BG, padx=_px(12), pady=_px(4))
         hint_bar.pack(side="top", fill="x")
-        tk.Label(
+        hint_label = tk.Label(
             hint_bar,
             text=t("annotate.hint_bar"),
             fg=DIM,
             bg=BAR_BG,
             font=("Segoe UI", 8),
             anchor="center",
-        ).pack(side="top", fill="x")
+        )
+        hint_label.pack(side="top", fill="x")
 
         state: dict[str, Any] = {
             "tool": "pen",
@@ -1570,7 +1571,8 @@ def run_interactive_overlay(
             width_pills[sw_val] = wp
 
         # Minimum breathing space between drawing controls and action pills.
-        tk.Frame(bar, width=_px(10), height=1, bg=BAR_BG).pack(side="left")
+        bar_spacer = tk.Frame(bar, width=_px(10), height=_px(28), bg=BAR_BG)
+        bar_spacer.pack(side="left", fill="x", expand=True)
 
         _PillButton(
             bar, t("annotate.cancel"), _cancel,
@@ -1613,6 +1615,33 @@ def run_interactive_overlay(
         root.geometry(f"{win_w}x{win_h}+{pos_x}+{pos_y}")
         root.update_idletasks()
         _apply_round_region(root, _px(CORNER_R))
+
+        # Allow dragging the frameless editor window by empty toolbar or hint bar areas.
+        win_drag: dict[str, int] = {"active": 0, "x0": 0, "y0": 0, "wx": 0, "wy": 0}
+
+        def _drag_start(event: Any) -> None:
+            win_drag["active"] = 1
+            win_drag["x0"] = int(event.x_root)
+            win_drag["y0"] = int(event.y_root)
+            win_drag["wx"] = int(root.winfo_x())
+            win_drag["wy"] = int(root.winfo_y())
+
+        def _drag_move(event: Any) -> None:
+            if not win_drag["active"]:
+                return
+            nx = win_drag["wx"] + (int(event.x_root) - win_drag["x0"])
+            ny = win_drag["wy"] + (int(event.y_root) - win_drag["y0"])
+            root.geometry(f"+{nx}+{ny}")
+
+        def _drag_end(_event: Any = None) -> None:
+            win_drag["active"] = 0
+
+        for handle in (bar, bar_spacer, hint_bar, hint_label):
+            with contextlib.suppress(tk.TclError):
+                handle.configure(cursor="fleur")
+            handle.bind("<ButtonPress-1>", _drag_start, add="+")
+            handle.bind("<B1-Motion>", _drag_move, add="+")
+            handle.bind("<ButtonRelease-1>", _drag_end, add="+")
 
         def _clear_active() -> None:
             for cid in state["active_ids"]:

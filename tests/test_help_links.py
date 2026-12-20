@@ -82,7 +82,7 @@ def test_settings_window_help_keys_are_valid():
     # Every _head(...) call site either passes help_key= or is the preserved
     # profiles.g call handled inside _head().
     head_calls = re.findall(r"self\._head\([^\n]+\)", src)
-    assert len(head_calls) == 36
+    assert len(head_calls) == 37
     untagged = [call for call in head_calls if "help_key=" not in call]
     assert untagged == ['self._head(f, self.tr("profiles.g"))']
 

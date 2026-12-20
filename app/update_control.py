@@ -131,9 +131,17 @@ class UpdateControl:
             self._hide_row()
             self._button_idle()
             return
+        self.status.configure(text=text, fg=color)
+        if state == LATEST:
+            # Keep the version text on self.status for callers/tests, without
+            # stealing a full-width banner row under the compact header.
+            self._spin(False)
+            self._hide_actions()
+            self._hide_row()
+            self._button_idle()
+            return
         self._show_row()
         self._spin(state in (CHECKING, APPLYING))
-        self.status.configure(text=text, fg=color)
         if state == CHECKING:
             self.button.configure(state="disabled",
                                   text=self.tr("updates.checking"))

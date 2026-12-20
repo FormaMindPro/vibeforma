@@ -841,5 +841,19 @@
   "archive.empty": "Архив пуст — записей пока нет.",
   "archive.open_failed": "Не удалось открыть путь архива.",
   "archive.export_done": "Экспортировано фраз: {count} ({fmt}).",
-  "archive.export_failed": "Не удалось экспортировать архив."
+  "archive.export_failed": "Не удалось экспортировать архив.",
+  "settings.tagline": "От голоса — к живой форме.",
+  "settings.g_resources": "Загрузка системы",
+  "settings.res_cpu": "Процессор",
+  "settings.res_ram": "ОЗУ",
+  "settings.res_gpu": "Видеокарта",
+  "settings.res_vram": "Видеопамять",
+  "settings.res_app_ram": "VibeForma: {mb} МБ",
+  "settings.res_no_gpu": "Недоступна",
+  "settings.res_measuring": "Измерение...",
+  "settings.active_model_label": "АКТИВНАЯ МОДЕЛЬ РАСПОЗНАВАНИЯ",
+  "settings.active_badge": "АКТ",
+  "settings.engine_short_gigaam": "GigaAM",
+  "settings.engine_short_whisper": "Whisper",
+  "settings.engine_short_voicestudio": "VoiceStudio"
 }

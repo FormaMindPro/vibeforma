@@ -14,17 +14,18 @@ from tkinter import filedialog
 import help_links
 import i18n
 import snippets
+import ui_theme
 from config import DEFAULTS
 
-BG = "#16181D"
-FG = "#D5D9E0"
-DIM = "#9AA3B0"
-FIELD_BG = "#22262E"
-LINE = "#242830"
-ACCENT = "#2E86DE"
-OK_FG = "#9FE0A8"
-WARN_FG = "#E5C07B"
-ERROR_FG = "#E06C75"
+BG = ui_theme.SURFACE
+FG = ui_theme.FG
+DIM = ui_theme.DIM
+FIELD_BG = ui_theme.CARD_BG
+LINE = ui_theme.EDGE
+ACCENT = ui_theme.ACCENT
+OK_FG = ui_theme.OK_FG
+WARN_FG = ui_theme.WARN_FG
+ERROR_FG = ui_theme.BAD_FG
 
 
 class SnippetsTab:

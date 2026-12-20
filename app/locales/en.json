@@ -841,5 +841,19 @@
   "archive.empty": "Archive is empty — no records yet.",
   "archive.open_failed": "Could not open archive path.",
   "archive.export_done": "Exported {count} phrases ({fmt}).",
-  "archive.export_failed": "Could not export archive."
+  "archive.export_failed": "Could not export archive.",
+  "settings.tagline": "From voice vibe to sharp form.",
+  "settings.g_resources": "System load",
+  "settings.res_cpu": "CPU",
+  "settings.res_ram": "RAM",
+  "settings.res_gpu": "GPU",
+  "settings.res_vram": "VRAM",
+  "settings.res_app_ram": "VibeForma: {mb} MB",
+  "settings.res_no_gpu": "Unavailable",
+  "settings.res_measuring": "Measuring...",
+  "settings.active_model_label": "ACTIVE SPEECH MODEL",
+  "settings.active_badge": "ACT",
+  "settings.engine_short_gigaam": "GigaAM",
+  "settings.engine_short_whisper": "Whisper",
+  "settings.engine_short_voicestudio": "VoiceStudio"
 }

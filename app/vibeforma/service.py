@@ -766,7 +766,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                 if callable(on_done):
                     time.sleep(0.15)
                 shot = None
-                picked = annotate_mod.run_interactive_overlay(shot)
+                picked = annotate_mod.run_interactive_overlay(shot, tr=self.tr)
                 _finish_cb()
                 restored = True
                 if picked is None:

@@ -16,12 +16,16 @@ BASE_URL = "https://vibeforma.pro"
 DEFAULT_ROUTE = "settings-reference/"
 
 BG_DEFAULT = "#16181D"
-FG_DEFAULT = "#9AA3B0"
-HOVER_FG = "#53A0F5"
-ACTIVE_FG = "#2E86DE"
-TIP_BG = "#22262E"
-TIP_FG = "#D5D9E0"
-TIP_BORDER = "#353B48"
+FG_DEFAULT = "#B6BFCD"
+BADGE_BG = "#232833"
+BADGE_BORDER = "#394252"
+HOVER_BG = "#1B293C"
+HOVER_BORDER = "#3B8EEA"
+HOVER_FG = "#FFFFFF"
+ACTIVE_FG = "#53A0F5"
+TIP_BG = "#101319"
+TIP_FG = "#E2E7EF"
+TIP_BORDER = "#394252"
 
 HELP_ROUTES: dict[str, str] = {
     # Tab headers
@@ -163,9 +167,8 @@ def make_help_button(
     fg: str | None = None,
     open_url: Callable[[str], Any] | None = None,
 ) -> tk.Button:
-    """Create a subtle '?' button that opens the matching documentation URL."""
-    base_bg = BG_DEFAULT if bg is None else bg
-    base_fg = FG_DEFAULT if fg is None else fg
+    """Create a subtle circular '?' button that opens the matching docs URL."""
+    _ = (bg, fg)
     opener = open_url if callable(open_url) else webbrowser.open
 
     def _resolve() -> str:
@@ -186,20 +189,35 @@ def make_help_button(
         text="?",
         command=_open,
         font=("Segoe UI", 8, "bold"),
-        bg=base_bg,
-        fg=base_fg,
-        activebackground=base_bg,
+        bg=BADGE_BG,
+        fg=FG_DEFAULT,
+        activebackground=HOVER_BG,
         activeforeground=ACTIVE_FG,
         relief="flat",
         borderwidth=0,
-        highlightthickness=0,
-        padx=max(2, px(4)),
+        highlightthickness=1,
+        highlightbackground=BADGE_BORDER,
+        highlightcolor=HOVER_BORDER,
+        width=2,
+        padx=max(1, px(2)),
         pady=0,
         cursor="hand2",
         takefocus=False,
     )
-    btn.bind("<Enter>", lambda _e: btn.configure(fg=HOVER_FG), add="+")
-    btn.bind("<Leave>", lambda _e: btn.configure(fg=base_fg), add="+")
+    btn.bind(
+        "<Enter>",
+        lambda _e: btn.configure(
+            bg=HOVER_BG, fg=HOVER_FG, highlightbackground=HOVER_BORDER
+        ),
+        add="+",
+    )
+    btn.bind(
+        "<Leave>",
+        lambda _e: btn.configure(
+            bg=BADGE_BG, fg=FG_DEFAULT, highlightbackground=BADGE_BORDER
+        ),
+        add="+",
+    )
     btn._help_key = key  # type: ignore[attr-defined]
     btn._help_tooltip = _UrlTooltip(btn, _resolve)  # type: ignore[attr-defined]
     return btn

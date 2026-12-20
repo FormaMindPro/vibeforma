@@ -888,7 +888,9 @@ class Hud:
                 "" if own_target else str(insert_mod.window_process_name(chosen_hwnd) or "")
             )
             shot = None
-            picked = annotate_mod.run_interactive_overlay(shot, parent=self.root)
+            picked = annotate_mod.run_interactive_overlay(
+                shot, parent=self.root, tr=getattr(self.svc, "tr", None)
+            )
         except Exception as exc:
             self.log.exception("Annotate overlay failed: %s", exc)
             picked = None

@@ -15,19 +15,20 @@ from typing import Any
 import help_links
 import hook
 import i18n
+import ui_theme
 
-BG = "#16181D"
-FG = "#D5D9E0"
-DIM = "#9AA3B0"
-FIELD_BG = "#22262E"
-LINE = "#242830"
-ROW_BG = "#1B1E24"
-BUTTON_BG = "#22262E"
-BUTTON_ACTIVE = "#2A2F38"
-ACCENT = "#2E86DE"
-OK_FG = "#9FE0A8"
-WARN_FG = "#F2C97D"
-ERR_FG = "#F28B82"
+BG = ui_theme.SURFACE
+FG = ui_theme.FG
+DIM = ui_theme.DIM
+FIELD_BG = ui_theme.CARD_BG
+LINE = ui_theme.EDGE
+ROW_BG = ui_theme.ROW_BG
+BUTTON_BG = ui_theme.SURFACE_3
+BUTTON_ACTIVE = ui_theme.SURFACE_HOVER
+ACCENT = ui_theme.ACCENT
+OK_FG = ui_theme.OK_FG
+WARN_FG = ui_theme.WARN_FG
+ERR_FG = ui_theme.BAD_FG
 
 _ACTION_ERROR_DEFAULTS: dict[str, tuple[str, str]] = {
     "empty_trigger": ("commands.actions_err_empty_trigger", "Enter a trigger phrase."),

@@ -17,18 +17,19 @@ import help_links
 import i18n
 import meeting_notes
 import meetings
+import ui_theme
 
-BG = "#16181D"
-FG = "#D5D9E0"
-DIM = "#9AA3B0"
-FIELD_BG = "#22262E"
-LINE = "#242830"
-ACCENT = "#2E86DE"
-BUTTON_BG = "#22262E"
-BUTTON_ACTIVE = "#2A2F38"
-OK_FG = "#9FE0A8"
-WARN_FG = "#F2C97D"
-ERR_FG = "#F28B82"
+BG = ui_theme.SURFACE
+FG = ui_theme.FG
+DIM = ui_theme.DIM
+FIELD_BG = ui_theme.CARD_BG
+LINE = ui_theme.EDGE
+ACCENT = ui_theme.ACCENT
+BUTTON_BG = ui_theme.SURFACE_3
+BUTTON_ACTIVE = ui_theme.SURFACE_HOVER
+OK_FG = ui_theme.OK_FG
+WARN_FG = ui_theme.WARN_FG
+ERR_FG = ui_theme.BAD_FG
 
 RETENTION_CHOICES = ("24h", "7d", "30d", "forever")
 WRITER_CHOICES = ("local", "opencode", "off")

@@ -1,3 +1,45 @@
+## 0.7.2 — 2026-12-20
+
+### Added
+- **Shared dark-card theme & official brand mark (`app/ui_theme.py`,
+  `app/assets/brand-mark.png`).** Unified palette, cards, buttons, entries,
+  navigation icons, and colorful particle-orbital logo with localized EN/RU
+  tagline across Settings and companion views.
+- **Dual engine switcher cards with active badge (`app/settings_window.py`).**
+  Two independent hoverable header cards (`GigaAM` and `Whisper`/`VoiceStudio`
+  with model and `host:port`) replace the boxed toggle, highlighting the active
+  engine with a green `ACT` / `AKT` badge and dropping the redundant header
+  caption.
+- **Live single-row system telemetry strip (`app/sys_metrics.py`,
+  `app/settings_window.py`, `tests/test_sys_metrics.py`).** Compact 3-column
+  `CPU` | `RAM` | `GPU` (+ VRAM) strip on the System tab with cached CPU brand
+  name, thread count, 28-sample sparklines, smooth ~16 fps easing, and
+  thread-safe polling via `GetSystemTimes`, `GlobalMemoryStatusEx`, and optional
+  `nvidia-smi` (`shell=False`, `CREATE_NO_WINDOW`).
+
+### Changed
+- **Redesigned Settings tabs & compact header (`app/settings_window.py`,
+  `app/stats_ui.py`, `app/commands_ui.py`, `app/snippets_ui.py`,
+  `app/meetings_ui.py`, `app/help_links.py`).** All 12 tabs and the local
+  privacy card fit cleanly without scrolling; Statistics uses 4 deep KPI cards
+  and pill range switcher; `?` help buttons gain bordered hover styling; header
+  Docs pill is localized per interface language; narrow checkbox labels wrap
+  cleanly.
+- **Hide redundant "up to date" banner (`app/update_control.py`).** Collapses
+  the full-width status bar when the app is already on the latest version while
+  keeping the internal status text intact.
+- **Freely draggable screenshot annotation editor (`app/annotate.py`).** Drag
+  the frameless editor across monitors using empty top toolbar space or the
+  bottom shortcut bar (`fleur` cursor).
+
+### Fixed
+- **Russian localization in screenshot annotation (`app/hud.py`,
+  `app/vibeforma/service.py`).** Passed `tr` into `run_interactive_overlay` so
+  Russian UI displays Russian `annotate.*` labels.
+- **Default VoiceStudio URL in installer (`install_env.py`).** Corrected
+  `DEFAULT_VOICESTUDIO_URL` from `http://127.0.0.1:8000/v1` to
+  `http://127.0.0.1:3900` to match `app/external_asr.py` and documentation.
+
 ## 0.7.1 — 2026-12-20
 
 ### Added

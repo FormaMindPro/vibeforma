@@ -13,16 +13,17 @@ from tkinter import filedialog, messagebox, ttk
 
 import help_links
 import i18n
+import ui_theme
 
-BG = "#16181D"
-FG = "#D5D9E0"
-DIM = "#9AA3B0"
-FIELD_BG = "#22262E"
-LINE = "#242830"
-ROW_BG = "#1B1E24"
-BUTTON_BG = "#22262E"
-BUTTON_ACTIVE = "#2A2F38"
-OK_FG = "#9FE0A8"
+BG = ui_theme.SURFACE
+FG = ui_theme.FG
+DIM = ui_theme.DIM
+FIELD_BG = ui_theme.CARD_BG
+LINE = ui_theme.EDGE
+ROW_BG = ui_theme.ROW_BG
+BUTTON_BG = ui_theme.SURFACE_3
+BUTTON_ACTIVE = ui_theme.SURFACE_HOVER
+OK_FG = ui_theme.OK_FG
 
 SHOWN_DAYS = 30
 RANGE_OPTIONS = (("30d", 30), ("90d", 90), ("all", 0))
@@ -164,15 +165,15 @@ def build_stats_tab(parent, tr, px, store, cfg=None, open_file=None,
             ("words", "stats.total_words"),
             ("chars", "stats.total_chars"),
             ("seconds", "stats.total_seconds"))):
-        cell = tk.Frame(summary, bg=FIELD_BG)
+        cell = ui_theme.make_card(summary, bg=ui_theme.INPUT_BG, border=LINE)
         cell.pack(side="left", fill="x", expand=True,
-                  padx=(0, px(8)) if column < 3 else 0)
-        value = tk.Label(cell, text="0", font=("Segoe UI", 16, "bold"),
-                         fg=FG, bg=FIELD_BG, anchor="w")
-        value.pack(fill="x", padx=px(10), pady=(px(6), 0))
+                  padx=(0, px(10)) if column < 3 else 0)
+        value = tk.Label(cell, text="0", font=("Segoe UI", 18, "bold"),
+                         fg="#FFFFFF", bg=ui_theme.INPUT_BG, anchor="w")
+        value.pack(fill="x", padx=px(12), pady=(px(9), 0))
         tk.Label(cell, text=tr(caption_key), font=("Segoe UI", 9), fg=DIM,
-                 bg=FIELD_BG, anchor="w").pack(
-                     fill="x", padx=px(10), pady=(0, px(6)))
+                 bg=ui_theme.INPUT_BG, anchor="w").pack(
+                     fill="x", padx=px(12), pady=(px(1), px(9)))
         values[key] = value
 
     note = tk.Label(parent, text=tr("stats.note"), font=("Segoe UI", 8),
@@ -193,8 +194,9 @@ def build_stats_tab(parent, tr, px, store, cfg=None, open_file=None,
         for code, limit in RANGE_OPTIONS:
             active = state["limit"] == limit
             range_buttons[code].configure(
-                bg=BUTTON_ACTIVE if active else BUTTON_BG,
-                fg=OK_FG if active else DIM,
+                bg=ui_theme.ACCENT_SOFT if active else ui_theme.INPUT_BG,
+                fg="#FFFFFF" if active else ui_theme.FG_SOFT,
+                highlightbackground=ui_theme.ACCENT if active else LINE,
             )
 
     def _set_range(limit):
@@ -207,55 +209,50 @@ def build_stats_tab(parent, tr, px, store, cfg=None, open_file=None,
             range_bar,
             text=range_labels[code],
             command=lambda value=limit: _set_range(value),
-            bg=BUTTON_BG,
-            fg=DIM,
+            bg=ui_theme.INPUT_BG,
+            fg=ui_theme.FG_SOFT,
             relief="flat",
-            activebackground=BUTTON_ACTIVE,
-            activeforeground=FG,
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=LINE,
+            highlightcolor=ui_theme.ACCENT,
+            activebackground=ui_theme.ACCENT_SOFT,
+            activeforeground="#FFFFFF",
+            font=("Segoe UI", 9, "bold"),
             cursor="hand2",
-            padx=px(10),
-            pady=px(2),
+            padx=px(12),
+            pady=px(3),
         )
         btn.pack(side="left", padx=(0, px(6)))
         range_buttons[code] = btn
     _sync_range_buttons()
 
     # -- action strip, pinned to the bottom like the history settings --------
-    strip = tk.Frame(parent, bg=FIELD_BG)
+    strip = ui_theme.make_card(parent, bg=ui_theme.CARD_BG, border=LINE)
     strip.pack(side="bottom", fill="x", padx=px(18), pady=(px(8), px(12)))
-    tk.Frame(strip, bg=LINE, height=px(1)).pack(fill="x")
-    row = tk.Frame(strip, bg=FIELD_BG)
-    row.pack(fill="x", padx=px(10), pady=px(8))
+    row = tk.Frame(strip, bg=ui_theme.CARD_BG)
+    row.pack(fill="x", padx=px(12), pady=px(8))
     reset = tk.Button(row, text=tr("stats.reset"), command=lambda: _reset(),
-                      bg=BUTTON_BG, fg=FG, relief="flat",
-                      activebackground=BUTTON_ACTIVE, activeforeground=FG,
-                      cursor="hand2", padx=px(8))
+                      font=("Segoe UI", 9), cursor="hand2")
+    ui_theme.style_button(reset, kind="danger", px=px)
     reset.pack(side="left")
     open_btn = tk.Button(
         row,
         text=_t(tr, "stats.open_file", "Open stats.json"),
         command=lambda: _open_file(),
-        bg=BUTTON_BG,
-        fg=FG,
-        relief="flat",
-        activebackground=BUTTON_ACTIVE,
-        activeforeground=FG,
+        font=("Segoe UI", 9),
         cursor="hand2",
-        padx=px(8),
     )
+    ui_theme.style_button(open_btn, kind="secondary", px=px)
     open_btn.pack(side="left", padx=(px(8), 0))
     export_btn = tk.Button(
         row,
         text=_t(tr, "stats.export_csv", "Export CSV"),
         command=lambda: _export_csv(),
-        bg=BUTTON_BG,
-        fg=FG,
-        relief="flat",
-        activebackground=BUTTON_ACTIVE,
-        activeforeground=FG,
+        font=("Segoe UI", 9),
         cursor="hand2",
-        padx=px(8),
     )
+    ui_theme.style_button(export_btn, kind="accent_soft", px=px)
     export_btn.pack(side="left", padx=(px(8), 0))
     if store is None:
         reset.configure(state="disabled")
@@ -283,7 +280,7 @@ def build_stats_tab(parent, tr, px, store, cfg=None, open_file=None,
         tree.heading(column, text=tr(key), anchor=anchor)
         tree.column(column, width=px(width), minwidth=px(60),
                     stretch=(column == "seconds"), anchor=anchor)
-    tree.tag_configure("odd", background=BG, foreground=FG)
+    tree.tag_configure("odd", background=ui_theme.INPUT_BG, foreground=FG)
     tree.tag_configure("even", background=ROW_BG, foreground=FG)
     bar = ttk.Scrollbar(table_host, orient="vertical",
                         style="Vibe.Vertical.TScrollbar", command=tree.yview)

@@ -37,9 +37,11 @@ import opencode_client
 import snippets
 import snippets_ui
 import stats_ui
+import sys_metrics
 import system_recording
 import textclean
 import textrules
+import ui_theme
 import update_control
 import window_layout
 import winfx
@@ -66,21 +68,24 @@ from vibeforma import (
     connect,
 )
 
-BG = "#16181D"
-FG = "#D5D9E0"
-DIM = "#9AA3B0"
-FIELD_BG = "#22262E"
-SIDE_BG = "#121419"
-LINE = "#242830"
-ACCENT = "#2E86DE"
-ACCENT_DARK = "#1B2532"
+BG = ui_theme.SURFACE
+CARD_BG = ui_theme.CARD_BG
+INPUT_BG = ui_theme.INPUT_BG
+FG = ui_theme.FG
+FG_SOFT = ui_theme.FG_SOFT
+DIM = ui_theme.DIM
+FIELD_BG = ui_theme.SURFACE_3
+SIDE_BG = ui_theme.SIDE_BG
+LINE = ui_theme.EDGE
+ACCENT = ui_theme.ACCENT
+ACCENT_DARK = ui_theme.ACCENT_SOFT
 # The active model sits in a pill in the middle of the header: one big line
 # for the engine and its model, one small line for the device and language.
 HEADER_MODEL_FONT = ("Segoe UI", 13, "bold")
 HEADER_FACT_FONT = ("Segoe UI", 9)
-PILL_BG = ACCENT_DARK
+PILL_BG = ui_theme.CARD_BG
 PILL_FG = "#FFFFFF"
-PILL_FACT_FG = "#9CC4F0"
+PILL_FACT_FG = ui_theme.DIM
 
 
 def engines_note(port, ids, label):
@@ -477,19 +482,19 @@ class _Toggle(tk.Canvas):
         s = self.px
         on = bool(self.var.get())
         self.delete("all")
-        track = ACCENT if on else "#3A4048"
-        r = s(self.TRACK_H)
-        self.create_oval(0, 0, r, s(self.TRACK_H), fill=track, outline="")
-        self.create_oval(s(self.TRACK_W - self.TRACK_H), 0,
-                         s(self.TRACK_W), s(self.TRACK_H),
-                         fill=track, outline="")
-        self.create_rectangle(s(self.TRACK_H / 2), 0,
-                              s(self.TRACK_W - self.TRACK_H / 2),
-                              s(self.TRACK_H), fill=track, outline="")
+        track = ACCENT if on else "#2F3542"
+        outline = ACCENT if on else ui_theme.EDGE_STRONG
+        h = s(self.TRACK_H)
+        w = s(self.TRACK_W)
+        self.create_oval(1, 1, h - 1, h - 1, fill=track, outline=outline)
+        self.create_oval(w - h + 1, 1, w - 1, h - 1, fill=track, outline=outline)
+        self.create_rectangle(h / 2, 1, w - h / 2, h - 1, fill=track, outline="")
+        self.create_line(h / 2, 1, w - h / 2, 1, fill=outline)
+        self.create_line(h / 2, h - 1, w - h / 2, h - 1, fill=outline)
         left = s(self.TRACK_W - self.KNOB - 3) if on else s(3)
         top = s((self.TRACK_H - self.KNOB) / 2)
         self.create_oval(left, top, left + s(self.KNOB),
-                         top + s(self.KNOB), fill="#F2F5F9", outline="")
+                         top + s(self.KNOB), fill="#EEF2F7", outline="")
 
 
 class SettingsWindow:
@@ -523,7 +528,7 @@ class SettingsWindow:
         self._build_search()
         self.update_control = update_control.UpdateControl(
             self._header_right, svc=self.svc, tr=self.tr, px=self._px,
-            version=VERSION, bg=BG, fg=FG, dim=DIM, field_bg=FIELD_BG,
+            version=VERSION, bg="#181C24", fg=FG, dim=DIM, field_bg=FIELD_BG,
             accent=ACCENT, before=self._search_row,
             row_parent=self.win)
         frames = self._create_panes()
@@ -546,6 +551,10 @@ class SettingsWindow:
         self._build_look_tab(frames["look"])
         self._build_connect_tab(frames["connect"])
         self._build_system_tab(frames["system"])
+        for _tab_key in (
+                "record", "keys", "model", "dictionary", "look",
+                "connect", "system"):
+            ui_theme.polish_widget_tree(frames[_tab_key], card_bg=CARD_BG)
         self._build_footer()
         self._fit_to_content(frames)
         self._show(tab if tab in self._scrolls else "record")
@@ -571,82 +580,173 @@ class SettingsWindow:
         # clam draws the scrollbar from these elements; without the dark
         # border/light colors it falls back to a light native-looking track
         style.configure("Vibe.Vertical.TScrollbar", troughcolor=BG,
-                        background="#3A4048", bordercolor=BG,
+                        background="#2C3340", bordercolor=BG,
                         darkcolor=BG, lightcolor=BG, arrowcolor=DIM,
-                        relief="flat", arrowsize=self._px(10))
+                        relief="flat", arrowsize=self._px(9))
         style.map("Vibe.Vertical.TScrollbar",
-                  background=[("active", "#4A515C")])
-        style.configure("Vibe.Treeview", background=BG, fieldbackground=BG,
-                        foreground=FG, rowheight=self._px(24),
-                        bordercolor=BG, lightcolor=BG, darkcolor=BG,
-                        borderwidth=0, font=("Segoe UI", 9))
-        style.configure("Vibe.Treeview.Heading", background=FIELD_BG,
+                  background=[("active", "#414B5E")])
+        style.configure("Vibe.Treeview", background=INPUT_BG,
+                        fieldbackground=INPUT_BG,
+                        foreground=FG, rowheight=self._px(26),
+                        bordercolor=LINE, lightcolor=LINE, darkcolor=LINE,
+                        borderwidth=1, font=("Segoe UI", 9))
+        style.configure("Vibe.Treeview.Heading", background=CARD_BG,
                         foreground=DIM, relief="flat", borderwidth=0,
-                        font=("Segoe UI", 9, "bold"))
+                        font=("Segoe UI", 8, "bold"))
         style.map("Vibe.Treeview",
-                  background=[("selected", ACCENT)],
-                  foreground=[("selected", "white")])
+                  background=[("selected", ACCENT_DARK)],
+                  foreground=[("selected", "#FFFFFF")])
         style.map("Vibe.Treeview.Heading",
-                  background=[("active", "#2A2F38")])
-        style.configure("Vibe.TCombobox", fieldbackground=FIELD_BG,
-                        background=FIELD_BG, foreground=FG, arrowcolor=DIM,
-                        bordercolor=BG, lightcolor=FIELD_BG,
-                        darkcolor=FIELD_BG, padding=self._px(2),
+                  background=[("active", ui_theme.SURFACE_3)])
+        style.configure("Vibe.TCombobox", fieldbackground=INPUT_BG,
+                        background=INPUT_BG, foreground=FG, arrowcolor=DIM,
+                        bordercolor=LINE, lightcolor=INPUT_BG,
+                        darkcolor=INPUT_BG, padding=self._px(3),
                         font=("Segoe UI", 9))
         style.map("Vibe.TCombobox",
-                  fieldbackground=[("readonly", FIELD_BG)],
+                  fieldbackground=[("readonly", INPUT_BG)],
                   foreground=[("readonly", FG)],
-                  selectbackground=[("readonly", FIELD_BG)],
+                  selectbackground=[("readonly", INPUT_BG)],
                   selectforeground=[("readonly", FG)])
-        style.configure("Vibe.Horizontal.TProgressbar", troughcolor=FIELD_BG,
+        style.configure("Vibe.Horizontal.TProgressbar", troughcolor=INPUT_BG,
                         background=ACCENT, bordercolor=BG,
                         lightcolor=ACCENT, darkcolor=ACCENT, borderwidth=0)
-        self.win.option_add("*TCombobox*Listbox.background", FIELD_BG)
+        self.win.option_add("*TCombobox*Listbox.background", CARD_BG)
         self.win.option_add("*TCombobox*Listbox.foreground", FG)
         self.win.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
         self.win.option_add("*TCombobox*Listbox.selectForeground", "white")
 
     def _build_header(self):
-        head = self._header = tk.Frame(self.win, bg=BG)
-        head.pack(fill="x", padx=self._px(18), pady=(self._px(12), 0))
+        head_bg = "#181C24"
+        head = self._header = tk.Frame(self.win, bg=head_bg)
+        head.pack(fill="x")
+        inner = tk.Frame(head, bg=head_bg)
+        inner.pack(fill="x", padx=self._px(18), pady=(self._px(11), self._px(10)))
+        tk.Frame(head, bg=LINE, height=self._px(1)).pack(fill="x")
         # Three columns with equal side weights: the model pill stays in the
         # true middle whatever the width of the left and right clusters.
-        head.columnconfigure(0, weight=1, uniform="sides")
-        head.columnconfigure(2, weight=1, uniform="sides")
-        left = tk.Frame(head, bg=BG)
+        inner.columnconfigure(0, weight=1, uniform="sides")
+        inner.columnconfigure(2, weight=1, uniform="sides")
+        left = tk.Frame(inner, bg=head_bg)
         left.grid(row=0, column=0, sticky="w")
-        logo = tk.Canvas(left, width=self._px(24), height=self._px(24),
-                         bg=BG, highlightthickness=0)
-        logo.create_oval(0, 0, self._px(24), self._px(24),
-                         fill=ACCENT, outline="")
-        logo.create_text(self._px(12), self._px(12), text="V",
-                         fill="white", font=("Segoe UI", 9, "bold"))
-        logo.pack(side="left")
-        tk.Label(left, text=self.tr("settings.header"),
-                 font=("Segoe UI", 12, "bold"), fg=FG, bg=BG).pack(
-                     side="left", padx=(self._px(10), self._px(8)))
-        tk.Label(left, text=VERSION, font=("Segoe UI", 8), fg=DIM,
-                 bg=FIELD_BG, padx=self._px(6), pady=self._px(1)).pack(
+        icon_photo = ui_theme.load_brand_mark(self._px(44))
+        if icon_photo is not None:
+            icon_lbl = tk.Label(left, image=icon_photo, bg=head_bg, bd=0)
+            icon_lbl._ui_skip_polish = True
+            icon_lbl.image = icon_photo
+            icon_lbl.pack(side="left")
+        else:
+            logo = tk.Canvas(left, width=self._px(34), height=self._px(34),
+                             bg=head_bg, highlightthickness=0)
+            logo.create_oval(0, 0, self._px(34), self._px(34),
+                             fill=ACCENT, outline="")
+            logo.create_text(self._px(17), self._px(17), text="V",
+                             fill="white", font=("Segoe UI", 12, "bold"))
+            logo.pack(side="left")
+        brand_col = tk.Frame(left, bg=head_bg)
+        brand_col.pack(side="left", padx=(self._px(11), 0))
+        brand_top = tk.Frame(brand_col, bg=head_bg)
+        brand_top.pack(anchor="w")
+        tk.Label(brand_top, text="VibeForma",
+                 font=("Segoe UI", 14, "bold"), fg="#FFFFFF", bg=head_bg).pack(
                      side="left")
-        pill = tk.Frame(head, bg=PILL_BG, highlightbackground=ACCENT,
-                        highlightthickness=self._px(1))
-        pill.grid(row=0, column=1, padx=self._px(10))
-        self.header_model = tk.Label(
-            pill, text=header_model_name(self.cfg), font=HEADER_MODEL_FONT,
-            fg=PILL_FG, bg=PILL_BG)
-        self.header_model.pack(padx=self._px(16), pady=(self._px(4), 0))
+        tk.Label(brand_top, text=VERSION, font=("Consolas", 8), fg=FG_SOFT,
+                 bg=ui_theme.SURFACE_3, padx=self._px(7), pady=self._px(1),
+                 highlightthickness=1, highlightbackground=LINE).pack(
+                     side="left", padx=(self._px(8), 0))
+        tagline_text = self.tr("settings.tagline")
+        if not tagline_text or tagline_text == "settings.tagline":
+            tagline_text = (
+                "\u041e\u0442 \u0433\u043e\u043b\u043e\u0441\u0430 \u2014 "
+                "\u043a \u0436\u0438\u0432\u043e\u0439 \u0444\u043e\u0440\u043c\u0435."
+                if i18n.resolve(self.cfg).startswith("ru")
+                else "From voice vibe to sharp form."
+            )
+        tk.Label(brand_col, text=tagline_text,
+                 font=("Segoe UI", 8), fg=DIM, bg=head_bg,
+                 anchor="w").pack(anchor="w", pady=(0, self._px(1)))
+        # Center block: two separate clickable engine cards (no redundant caption).
+        center = tk.Frame(inner, bg=head_bg)
+        center.grid(row=0, column=1, padx=self._px(10))
+        cards_row = tk.Frame(center, bg=head_bg)
+        cards_row.pack(side="top")
         self._header_engine = str(self.cfg.get("engine") or "")
         self._header_device = engine_accel_label(self.cfg)
-        self.header_fact = tk.Label(
-            pill, text=self._header_fact_text(), font=HEADER_FACT_FONT,
-            fg=PILL_FACT_FG, bg=PILL_BG)
-        self.header_fact.pack(padx=self._px(16), pady=(0, self._px(4)))
-        right = self._header_right = tk.Frame(head, bg=BG)
+        self._header_engine_btns = {}
+        self._header_engine_cards = {}
+        self._header_engine_enabled = {}
+        choices = {eid: ok for eid, _lbl, ok in self._engine_choices()}
+        badge_txt = self.tr("settings.active_badge")
+        if not badge_txt or badge_txt == "settings.active_badge":
+            badge_txt = (
+                "\u0410\u041a\u0422"
+                if i18n.resolve(self.cfg).startswith("ru")
+                else "ACT"
+            )
+        # Build two independent clickable cards (GigaAM and Whisper/VoiceStudio).
+        for idx, eid in enumerate((engine_catalog.GIGAAM, engine_catalog.WHISPER)):
+            is_enabled = bool(choices.get(eid, True))
+            self._header_engine_enabled[eid] = is_enabled
+            card = tk.Frame(
+                cards_row, bg=PILL_BG, highlightbackground=LINE,
+                highlightthickness=1,
+                cursor="hand2" if is_enabled else "arrow",
+            )
+            card.pack(
+                side="left",
+                padx=(0, self._px(8) if idx == 0 else 0),
+            )
+            top_row = tk.Frame(card, bg=PILL_BG, cursor="hand2" if is_enabled else "arrow")
+            top_row.pack(padx=self._px(14), pady=(self._px(5), 0))
+            title_lbl = tk.Label(
+                top_row, text="", font=HEADER_MODEL_FONT,
+                fg=PILL_FG, bg=PILL_BG,
+                cursor="hand2" if is_enabled else "arrow",
+            )
+            title_lbl.pack(side="left")
+            badge_lbl = tk.Label(
+                top_row, text=badge_txt, font=("Segoe UI", 7, "bold"),
+                fg="#69E6A6", bg="#163529",
+                highlightbackground="#2B7A54", highlightthickness=1,
+                padx=self._px(5), pady=0,
+                cursor="hand2" if is_enabled else "arrow",
+            )
+            sub_lbl = tk.Label(
+                card, text="", font=HEADER_FACT_FONT,
+                fg=PILL_FACT_FG, bg=PILL_BG,
+                cursor="hand2" if is_enabled else "arrow",
+            )
+            sub_lbl.pack(padx=self._px(14), pady=(0, self._px(5)))
+            self._header_engine_cards[eid] = (card, top_row, title_lbl, badge_lbl, sub_lbl)
+            self._header_engine_btns[eid] = title_lbl
+            for _w in (card, top_row, title_lbl, badge_lbl, sub_lbl):
+                _w.bind(
+                    "<Button-1>",
+                    lambda _e, e_id=eid: self._header_card_click(e_id),
+                )
+                _w.bind(
+                    "<Enter>",
+                    lambda _e, e_id=eid: self._header_card_hover(e_id, True),
+                    add="+",
+                )
+                _w.bind(
+                    "<Leave>",
+                    lambda _e, e_id=eid: self._header_card_hover(e_id, False),
+                    add="+",
+                )
+        active_id = (
+            engine_catalog.GIGAAM
+            if self._engine_code() == engine_catalog.GIGAAM
+            else engine_catalog.WHISPER
+        )
+        _c, _tr, self.header_model, _b, self.header_fact = self._header_engine_cards[active_id]
+        self._sync_header_engine_buttons()
+        right = self._header_right = tk.Frame(inner, bg=head_bg)
         right.grid(row=0, column=2, sticky="e")
         dot = tk.Canvas(right, width=self._px(10), height=self._px(10),
-                        bg=BG, highlightthickness=0)
+                        bg=head_bg, highlightthickness=0)
         dot.create_oval(self._px(1), self._px(1), self._px(9),
-                        self._px(9), fill="#3FA34D", outline="")
+                        self._px(9), fill=ui_theme.OK, outline="")
         dot.pack(side="right", padx=(self._px(8), 0))
 
     def _header_fact_text(self):
@@ -678,24 +778,177 @@ class SettingsWindow:
         line = self._header_fact_text()
         if str(fact.cget("text")) != line:
             fact.configure(text=line)
+        self._sync_header_engine_buttons()
+
+    def _engine_card_texts(self, eid):
+        """Return ``(title, subtitle)`` for one independent header engine card."""
+        lang_code = str(self.cfg.get("language", "en"))
+        lang_name = LANG_NAMES.get(lang_code, lang_code)
+        if eid == engine_catalog.GIGAAM:
+            name = str(self.cfg.get("gigaam_model") or "").strip()
+            title = GIGAAM_HEADER_NAMES.get(name, "GigaAM 4")
+            dev = engine_accel_label({**self.cfg, "engine": engine_catalog.GIGAAM})
+            return title, f"{dev}  \u00b7  {lang_name}"
+        ext_url = str(self.cfg.get("external_asr_url") or "").strip()
+        if ext_url:
+            ext_model = str(self.cfg.get("external_asr_model") or "").strip()
+            host = ext_url.replace("https://", "").replace("http://", "").rstrip("/")
+            title = f"VoiceStudio \u00b7 {ext_model}" if ext_model else "VoiceStudio"
+            return title, host or lang_name
+        title = header_model_name({**self.cfg, "engine": engine_catalog.WHISPER})
+        dev = engine_accel_label({**self.cfg, "engine": engine_catalog.WHISPER})
+        return title, f"{dev}  \u00b7  {lang_name}"
+
+    def _header_card_hover(self, engine_id, inside):
+        """Tactile button hover feedback for both header engine cards."""
+        cards = getattr(self, "_header_engine_cards", None)
+        if not cards or engine_id not in cards:
+            return
+        card, top_row, title_lbl, _badge_lbl, sub_lbl = cards[engine_id]
+        active = str(
+            getattr(self, "_engine_pending", None)
+            or self.cfg.get("engine")
+            or engine_catalog.DEFAULT_ENGINE
+        ).strip().lower()
+        is_on = engine_id == active
+        is_ok = bool(getattr(self, "_header_engine_enabled", {}).get(engine_id, True))
+        if not is_on and not is_ok:
+            return
+        if is_on:
+            bg = "#22344D" if inside else ui_theme.ACCENT_SOFT
+            border = "#6BB2FF" if inside else ACCENT
+            fg_title = "#FFFFFF"
+            fg_sub = "#D2E6FF" if inside else "#B7D6FA"
+        else:
+            bg = "#1E2634" if inside else "#141820"
+            border = "#4F8EDB" if inside else LINE
+            fg_title = "#FFFFFF" if inside else DIM
+            fg_sub = "#A9C2E3" if inside else "#626C7D"
+        with contextlib.suppress(tk.TclError):
+            card.configure(bg=bg, highlightbackground=border)
+            top_row.configure(bg=bg)
+            title_lbl.configure(bg=bg, fg=fg_title)
+            sub_lbl.configure(bg=bg, fg=fg_sub)
+
+    def _header_card_click(self, engine_id):
+        """Clicking the inactive card switches engine; clicking active opens Models."""
+        if engine_id == self._engine_code():
+            self._show("model")
+            return
+        if not self._header_engine_enabled.get(engine_id, True):
+            return
+        self._header_switch_engine(engine_id)
+
+    def _sync_header_engine_buttons(self):
+        cards = getattr(self, "_header_engine_cards", None)
+        if not cards:
+            return
+        active = str(
+            getattr(self, "_engine_pending", None)
+            or self.cfg.get("engine")
+            or engine_catalog.DEFAULT_ENGINE
+        ).strip().lower()
+        enabled_map = getattr(self, "_header_engine_enabled", {})
+        for eid, (card, top_row, title_lbl, badge_lbl, sub_lbl) in cards.items():
+            title, subtitle = self._engine_card_texts(eid)
+            is_on = eid == active
+            is_ok = bool(enabled_map.get(eid, True))
+            if is_on:
+                bg = ui_theme.ACCENT_SOFT
+                border = ACCENT
+                fg_title = "#FFFFFF"
+                fg_sub = "#B7D6FA"
+            elif is_ok:
+                bg = "#141820"
+                border = LINE
+                fg_title = DIM
+                fg_sub = "#626C7D"
+            else:
+                bg = "#13161C"
+                border = "#1F242E"
+                fg_title = "#505968"
+                fg_sub = "#434B58"
+            with contextlib.suppress(tk.TclError):
+                card.configure(bg=bg, highlightbackground=border)
+                top_row.configure(bg=bg)
+                title_lbl.configure(
+                    text=title, bg=bg, fg=fg_title,
+                    font=("Segoe UI", 12, "bold") if is_on else ("Segoe UI", 10),
+                )
+                sub_lbl.configure(text=subtitle, bg=bg, fg=fg_sub)
+                if is_on:
+                    badge_lbl.pack(side="left", padx=(self._px(8), 0))
+                else:
+                    badge_lbl.pack_forget()
+        if active in cards:
+            _c, _tr, self.header_model, _b, self.header_fact = cards[active]
+            with contextlib.suppress(tk.TclError):
+                self.header_model.configure(
+                    text=header_model_name(self.cfg), font=HEADER_MODEL_FONT
+                )
+                self.header_fact.configure(
+                    text=self._header_fact_text(), font=HEADER_FACT_FONT
+                )
+
+    def _header_switch_engine(self, engine_id):
+        """Quick-switch active dictation engine right from the Settings header."""
+        if not engine_id or engine_id == self._engine_code():
+            return
+        if hasattr(self, "v_engine"):
+            self.v_engine.set(engine_id)
+            self._on_engine_pick()
+        else:
+            svc = getattr(self, "svc", None)
+            setter = getattr(svc, "set_engine", None)
+            if callable(setter):
+                setter(engine_id)
+                self._engine_pending = engine_id
+        self._sync_header_engine_buttons()
 
     def _build_search(self):
         row = self._search_row = tk.Frame(self.win, bg=BG)
-        row.pack(fill="x", padx=self._px(18),
-                 pady=(self._px(10), self._px(6)))
-        tk.Label(row, text=self.tr("settings.search"), font=("Segoe UI", 9),
-                 fg=DIM, bg=BG).pack(side="left")
+        row.pack(fill="x")
+        bar = tk.Frame(row, bg=BG)
+        bar.pack(fill="x", padx=self._px(18), pady=(self._px(8), self._px(8)))
+        tk.Frame(row, bg=LINE, height=self._px(1)).pack(fill="x")
+        box = tk.Frame(bar, bg=INPUT_BG, highlightbackground=LINE,
+                       highlightcolor=ACCENT, highlightthickness=1)
+        box.pack(side="left")
+        tk.Label(box, text="\u2315", font=("Segoe UI", 11), fg=DIM,
+                 bg=INPUT_BG, padx=self._px(8)).pack(side="left")
         self.v_search = tk.StringVar(value="")
         entry = self.search_entry = tk.Entry(
-            row, textvariable=self.v_search, width=30, bg=FIELD_BG, fg=FG,
-            insertbackground=FG, relief="flat", highlightthickness=1,
-            highlightbackground="#3A4048", highlightcolor=ACCENT)
-        entry.pack(side="left", padx=(self._px(10), 0), ipady=self._px(2))
+            box, textvariable=self.v_search, width=34, bg=INPUT_BG, fg=FG,
+            insertbackground=FG, relief="flat", bd=0, highlightthickness=0,
+            font=("Segoe UI", 9))
+        entry.pack(side="left", ipady=self._px(4), padx=(0, self._px(6)))
         entry.bind("<Return>", lambda _e: self._search())
+        entry.bind("<FocusIn>", lambda _e: box.configure(highlightbackground=ACCENT))
+        entry.bind("<FocusOut>", lambda _e: box.configure(highlightbackground=LINE))
+        tk.Label(box, text="Ctrl+K", font=("Consolas", 8), fg=DIM,
+                 bg=ui_theme.SURFACE_3, padx=self._px(5), pady=self._px(1),
+                 highlightthickness=1, highlightbackground=LINE).pack(
+                     side="left", padx=(0, self._px(6)), pady=self._px(3))
         self.v_search.trace_add("write", lambda *_a: self._update_search_results())
-        tk.Label(row, text="Ctrl+K / Ctrl+F", font=("Segoe UI", 8), fg="#5D6572",
-                 bg=BG).pack(side="right")
+        is_ru = i18n.resolve(self.cfg).startswith("ru")
+        docs_label = "\u0421\u043f\u0440\u0430\u0432\u043a\u0430 \u2197" if is_ru else "Docs \u2197"
+        docs_btn = tk.Button(
+            bar,
+            text=docs_label,
+            command=lambda: self._open_docs_home(),
+            font=("Segoe UI", 9),
+            cursor="hand2",
+        )
+        ui_theme.style_button(docs_btn, kind="accent_soft", px=self._px)
+        docs_btn.configure(pady=self._px(2), padx=self._px(10))
+        docs_btn.pack(side="right")
         self._search_results_bar = tk.Frame(self.win, bg=SIDE_BG)
+
+    def _open_docs_home(self):
+        import webbrowser
+
+        with contextlib.suppress(Exception):
+            webbrowser.open(help_links.help_url("record", i18n.resolve(self.cfg)))
 
     def _create_panes(self):
         main = self._main = tk.Frame(self.win, bg=BG)
@@ -736,12 +989,12 @@ class SettingsWindow:
         )
         tk.Frame(nav, bg=SIDE_BG, height=self._px(6)).pack(fill="x")
         for group_idx, (group_key, items) in enumerate(nav_groups):
-            top_pad = self._px(2 if group_idx == 0 else 10)
+            top_pad = self._px(1 if group_idx == 0 else 5)
             hdr = tk.Label(
                 nav, text=self.tr(group_key).upper(), anchor="w",
                 font=("Segoe UI", 8, "bold"), fg="#6F798A", bg=SIDE_BG,
                 padx=self._px(14), pady=self._px(0))
-            hdr.pack(fill="x", pady=(top_pad, self._px(2)))
+            hdr.pack(fill="x", pady=(top_pad, self._px(1)))
             self._nav_groups.append(hdr)
             for key, title_key in items:
                 self._nav_item(nav, key, self.tr(title_key))
@@ -762,7 +1015,11 @@ class SettingsWindow:
                 pane = _FillPane(content, self._px)
             else:
                 pane = _ScrollPane(
-                    content, self._px, max_w=window_layout.CONTENT_MAX_W)
+                    content, self._px, bg=CARD_BG,
+                    max_w=window_layout.CONTENT_MAX_W)
+                pane.inner.configure(bg=CARD_BG, highlightbackground=LINE,
+                                     highlightthickness=1)
+                pane.canvas.configure(bg=BG)
                 pane.inner.columnconfigure(0, weight=1)
             self._scrolls[key] = pane
             frames[key] = pane.inner
@@ -771,32 +1028,44 @@ class SettingsWindow:
 
     def _nav_item(self, parent, key, title):
         item = tk.Frame(parent, bg=SIDE_BG, cursor="hand2")
-        item.pack(fill="x", pady=self._px(1))
+        item.pack(fill="x", padx=self._px(6), pady=self._px(1))
         bar = tk.Frame(item, bg=SIDE_BG, width=self._px(3))
-        bar.pack(side="left", fill="y")
-        label = tk.Label(item, text=title, anchor="w", font=("Segoe UI", 10),
-                         fg=DIM, bg=SIDE_BG, padx=self._px(14),
-                         pady=self._px(9), cursor="hand2")
+        bar.pack(side="left", fill="y", pady=self._px(3))
+        ico_txt = ui_theme.NAV_ICONS.get(key, "\u2022")
+        icon_lbl = tk.Label(item, text=ico_txt, anchor="center",
+                            width=2, font=("Segoe UI", 9),
+                            fg=DIM, bg=SIDE_BG, cursor="hand2")
+        icon_lbl.pack(side="left", padx=(self._px(6), 0))
+        label = tk.Label(item, text=title, anchor="w", font=("Segoe UI", 9),
+                         fg=FG_SOFT, bg=SIDE_BG, padx=self._px(8),
+                         pady=self._px(2), cursor="hand2")
         label.pack(side="left", fill="x", expand=True)
         self._nav[key] = (item, bar, label)
-        for widget in (item, label):
+        label._nav_icon = icon_lbl
+        for widget in (item, icon_lbl, label):
             widget.bind("<Button-1>", lambda _e, k=key: self._show(k))
             widget.bind("<Enter>", lambda _e, k=key: self._nav_hover(k, True))
             widget.bind("<Leave>", lambda _e, k=key: self._nav_hover(k, False))
         self._search_index.append((title, key, None, None))
 
     def _local_card(self, rail):
-        card = tk.Frame(rail, bg=FIELD_BG)
-        card.pack(side="bottom", fill="x", padx=self._px(12),
-                  pady=self._px(12))
-        tk.Label(card, text=self.tr("settings.local_title"),
-                 font=("Segoe UI", 9, "bold"), fg=FG, bg=FIELD_BG,
-                 anchor="w").pack(fill="x", padx=self._px(10),
-                                  pady=(self._px(8), 0))
+        card = ui_theme.make_card(rail, bg=CARD_BG, border=LINE)
+        card.pack(side="bottom", fill="x", padx=self._px(10),
+                  pady=(self._px(6), self._px(8)))
+        top = tk.Frame(card, bg=CARD_BG)
+        top.pack(fill="x", padx=self._px(10), pady=(self._px(6), 0))
+        dot = tk.Canvas(top, width=self._px(8), height=self._px(8),
+                        bg=CARD_BG, highlightthickness=0)
+        dot.create_oval(0, 0, self._px(8), self._px(8),
+                        fill=ui_theme.OK, outline="")
+        dot.pack(side="left", padx=(0, self._px(6)))
+        tk.Label(top, text=self.tr("settings.local_title"),
+                 font=("Segoe UI", 9, "bold"), fg=FG, bg=CARD_BG,
+                 anchor="w").pack(side="left")
         note = tk.Label(card, text=self.tr("settings.local_note"),
-                        font=("Segoe UI", 8), fg=DIM, bg=FIELD_BG, anchor="w",
+                        font=("Segoe UI", 8), fg=DIM, bg=CARD_BG, anchor="w",
                         justify="left", wraplength=self._px(168))
-        note.pack(fill="x", padx=self._px(10), pady=(self._px(2), self._px(8)))
+        note.pack(fill="x", padx=self._px(10), pady=(self._px(2), self._px(6)))
         self._local_card_note = note
         return card
 
@@ -820,12 +1089,12 @@ class SettingsWindow:
         self._layout_mode = mode
         with contextlib.suppress(tk.TclError):
             self._rail.configure(width=sidebar_w)
-            nav_pady = self._px(5 if compact_h else 9)
+            nav_pady = self._px(2)
             nav_padx = self._px(10 if compact_w else 14)
             for _item, _bar, label in self._nav.values():
                 label.configure(padx=nav_padx, pady=nav_pady)
             for idx, hdr in enumerate(getattr(self, "_nav_groups", ())):
-                top_pad = self._px(1 if idx == 0 else (6 if compact_h else 10))
+                top_pad = self._px(1 if idx == 0 else (3 if compact_h else 5))
                 hdr.configure(padx=nav_padx)
                 hdr.pack_configure(pady=(top_pad, self._px(1 if compact_h else 2)))
             card = getattr(self, "_local_card_widget", None)
@@ -847,18 +1116,24 @@ class SettingsWindow:
     def _nav_hover(self, key, inside):
         if key == self._shown:
             return
-        bg = "#181B21" if inside else SIDE_BG
+        bg = CARD_BG if inside else SIDE_BG
         item, _bar, label = self._nav[key]
         item.configure(bg=bg)
-        label.configure(bg=bg)
+        label.configure(bg=bg, fg=FG if inside else FG_SOFT)
+        ico = getattr(label, "_nav_icon", None)
+        if ico is not None:
+            ico.configure(bg=bg, fg=FG if inside else DIM)
 
     def _paint_nav(self, key):
         for name, (item, bar, label) in self._nav.items():
             on = name == key
             bg = ACCENT_DARK if on else SIDE_BG
             item.configure(bg=bg)
-            label.configure(bg=bg, fg=FG if on else DIM)
+            label.configure(bg=bg, fg="#FFFFFF" if on else FG_SOFT)
             bar.configure(bg=ACCENT if on else bg)
+            ico = getattr(label, "_nav_icon", None)
+            if ico is not None:
+                ico.configure(bg=bg, fg=ui_theme.ACCENT_HOVER if on else DIM)
 
     def _show(self, key):
         if key not in self._scrolls or key == self._shown:
@@ -873,61 +1148,56 @@ class SettingsWindow:
             self._refresh_stats()
         if key == "meetings" and getattr(self, "_meetings_ui", None):
             self._meetings_ui["refresh"]()
+        if key == "system":
+            self._start_sys_metrics_poll()
+        else:
+            self._stop_sys_metrics_poll()
         self._paint_nav(key)
 
     # -- row helpers -------------------------------------------------------
     def _pane_heading(self, f, title_key, sub_key, help_key=None):
         self.rows[f] = 0
+        bar = tk.Frame(f, bg=CARD_BG)
+        bar.grid(row=0, column=0, columnspan=2, sticky="we",
+                 padx=self._px(20), pady=(self._px(18), self._px(2)))
+        title = tk.Label(bar, text=self.tr(title_key),
+                         font=("Segoe UI", 16, "bold"), fg="#FFFFFF", bg=CARD_BG)
+        title.pack(side="left")
         if help_key:
-            bar = tk.Frame(f, bg=BG)
-            bar.grid(row=0, column=0, columnspan=2, sticky="we",
-                     padx=self._px(18), pady=(self._px(18), self._px(2)))
-            title = tk.Label(bar, text=self.tr(title_key),
-                             font=("Segoe UI", 15, "bold"), fg=FG, bg=BG)
-            title.pack(side="left")
             help_links.make_help_button(
                 bar, help_key, lambda: i18n.resolve(self.cfg), self._px,
-                bg=BG, fg=DIM,
+                bg=CARD_BG, fg=DIM,
             ).pack(side="right")
-        else:
-            title = tk.Label(f, text=self.tr(title_key),
-                             font=("Segoe UI", 15, "bold"), fg=FG, bg=BG)
-            title.grid(row=0, column=0, columnspan=2, sticky="w",
-                       padx=self._px(18), pady=(self._px(18), self._px(2)))
         tk.Label(f, text=self.tr(sub_key), font=("Segoe UI", 9), fg=DIM,
-                 bg=BG, wraplength=self._px(520), justify="left").grid(
+                 bg=CARD_BG, wraplength=self._px(580), justify="left").grid(
                      row=1, column=0, columnspan=2, sticky="w",
-                     padx=self._px(18), pady=(0, self._px(4)))
-        self.rows[f] = 2
+                     padx=self._px(20), pady=(0, self._px(8)))
+        tk.Frame(f, bg=LINE, height=self._px(1)).grid(
+            row=2, column=0, columnspan=2, sticky="we",
+            padx=self._px(20), pady=(0, self._px(4)))
+        self.rows[f] = 3
 
     def _head(self, f, text, help_key=None):
         if help_key is None and text == self.tr("profiles.g"):
             help_key = "profiles"
         rows = self.rows.get(f, 0)
-        if rows:
-            tk.Frame(f, bg=LINE, height=self._px(1)).grid(
-                row=rows, column=0, columnspan=2, sticky="we",
-                padx=self._px(18), pady=(self._px(12), self._px(2)))
-            rows += 1
+        hdr_bg = "#212733"
+        bar = tk.Frame(f, bg=hdr_bg, highlightbackground=LINE,
+                       highlightthickness=1)
+        bar.grid(row=rows, column=0, columnspan=2, sticky="we",
+                 padx=self._px(18), pady=(self._px(12), self._px(6)))
+        label = tk.Label(bar, text=text, font=("Segoe UI", 9, "bold"),
+                         fg="#D7E0EE", bg=hdr_bg, padx=self._px(10),
+                         pady=self._px(5))
+        label.pack(side="left")
         if help_key:
-            bar = tk.Frame(f, bg=BG)
-            bar.grid(row=rows, column=0, columnspan=2, sticky="we",
-                     padx=self._px(18), pady=(self._px(6), self._px(2)))
-            label = tk.Label(bar, text=text, font=("Segoe UI", 9, "bold"),
-                             fg=DIM, bg=BG)
-            label.pack(side="left")
             help_links.make_help_button(
                 bar, help_key, lambda: i18n.resolve(self.cfg), self._px,
-                bg=BG, fg=DIM,
-            ).pack(side="right")
-        else:
-            label = tk.Label(f, text=text, font=("Segoe UI", 9, "bold"),
-                             fg=DIM, bg=BG)
-            label.grid(row=rows, column=0, columnspan=2, sticky="w",
-                       padx=self._px(18), pady=(self._px(6), self._px(2)))
+                bg=hdr_bg, fg=DIM,
+            ).pack(side="right", padx=(0, self._px(8)))
         self.rows[f] = rows + 1
         self._search_index.append(
-            (text, self._frame_key[f], label, DIM))
+            (text, self._frame_key[f], label, "#D7E0EE"))
 
     def _auto_wrap(self, label, limit=430):
         label.configure(wraplength=self._px(limit), justify="left")
@@ -1275,8 +1545,10 @@ class SettingsWindow:
         row.grid(row=rows[f], column=0, columnspan=2, sticky="we",
                  padx=self._px(18), pady=self._px(3))
         combo = tk.Label(row, text=keys_text, font=("Consolas", 9, "bold"),
-                         fg=FG, bg=FIELD_BG, padx=self._px(6),
-                         pady=self._px(2), width=14, anchor="w")
+                         fg="#9ECBFF", bg=INPUT_BG, padx=self._px(8),
+                         pady=self._px(2), width=14, anchor="center",
+                         highlightthickness=1,
+                         highlightbackground=ui_theme.EDGE_STRONG)
         combo.pack(side="left")
         description = tk.Label(row, text=action_text, font=("Segoe UI", 9),
                                fg=FG, bg=BG, justify="left",
@@ -3347,6 +3619,7 @@ class SettingsWindow:
     def _build_system_tab(self, f):
         c = self.cfg
         self._pane_heading(f, "tabs.system", "settings.sub_system", help_key="system")
+        self._build_system_resources_panel(f)
         # -- tab: system -------------------------------------------------------
         self._head(f, self.tr("settings.g_paste"), help_key="system_paste")
         self.v_paste = tk.StringVar(value=c.get("paste_method", "shift_insert"))
@@ -3416,38 +3689,337 @@ class SettingsWindow:
         self.rows[f] += 1
         self._refresh_ram()
 
+    def _build_system_resources_panel(self, f):
+        """Compact VoiceStudio-style live telemetry panel with smooth animated bars."""
+        self._cpu_sampler = sys_metrics.CpuSampler()
+        self._cpu_brand, self._cpu_threads = sys_metrics.read_cpu_info()
+        self._sys_poll_after = None
+        self._sys_anim_after = None
+        self._sys_poll_busy = False
+        self._sys_poll_alive = True
+        self._sys_pending_snap = None
+        self._sys_bar_disp = {"cpu": 0.0, "ram": 0.0, "gpu": 0.0, "vram": 0.0}
+        self._sys_bar_target = {"cpu": 0.0, "ram": 0.0, "gpu": 0.0, "vram": 0.0}
+        self._sys_history = {"cpu": [], "ram": [], "gpu": []}
+        self._head(f, self.tr("settings.g_resources"), help_key="system")
+        row = self.rows.get(f, 0)
+        panel = ui_theme.make_card(f, bg=INPUT_BG, border=LINE)
+        panel._ui_skip_polish = True
+        panel.grid(row=row, column=0, columnspan=2, sticky="we",
+                   padx=self._px(18), pady=(0, self._px(6)))
+        self.rows[f] = row + 1
+        self._sys_cards = {}
+        short_cpu = (
+            self._cpu_brand.replace("Intel(R) Core(TM) ", "")
+            .replace("AMD Ryzen ", "Ryzen ")
+            .strip()
+        )
+        if len(short_cpu) > 20:
+            short_cpu = short_cpu[:18].rstrip() + "..."
+        cpu_spec = f"{short_cpu} \u00b7 {self._cpu_threads}T" if self._cpu_threads else short_cpu
+        row_defs = (
+            ("cpu", "\u25a3", self.tr("settings.res_cpu"), cpu_spec, True),
+            ("ram", "\u25a4", self.tr("settings.res_ram"), "", True),
+            ("gpu", "\u25c8", self.tr("settings.res_gpu"), self.tr("settings.res_measuring"), True),
+        )
+        # Single-row 3-column strip separated by subtle vertical hairlines.
+        for col_idx in (0, 2, 4):
+            panel.columnconfigure(col_idx, weight=1, uniform="syscol")
+        for idx, (key, icon_txt, label_txt, spec_txt, has_spark) in enumerate(row_defs):
+            col = idx * 2
+            block = tk.Frame(panel, bg=INPUT_BG)
+            block.grid(
+                row=0, column=col, sticky="nsew",
+                padx=self._px(12), pady=self._px(9),
+            )
+            head = tk.Frame(block, bg=INPUT_BG)
+            head.pack(fill="x")
+            tk.Label(
+                head, text=icon_txt, font=("Segoe UI", 9),
+                fg=DIM, bg=INPUT_BG,
+            ).pack(side="left", padx=(0, self._px(5)))
+            tk.Label(
+                head, text=label_txt, font=("Segoe UI", 9, "bold"),
+                fg="#E9EEF6", bg=INPUT_BG,
+            ).pack(side="left")
+            val = tk.Label(
+                head, text="\u2014", font=("Consolas", 10, "bold"),
+                fg="#FFFFFF", bg=INPUT_BG, anchor="e",
+            )
+            val.pack(side="right")
+            if has_spark:
+                spark = tk.Canvas(
+                    head, width=self._px(56), height=self._px(14),
+                    bg=INPUT_BG, highlightthickness=0, bd=0,
+                )
+                spark._ui_skip_polish = True
+                spark.pack(side="right", padx=(self._px(4), self._px(8)))
+            else:
+                spark = None
+            meta = tk.Frame(block, bg=INPUT_BG)
+            meta.pack(fill="x", pady=(self._px(2), self._px(4)))
+            sub_left = tk.Label(
+                meta, text=spec_txt, font=("Segoe UI", 7),
+                fg=DIM, bg=INPUT_BG, anchor="w",
+            )
+            sub_left.pack(side="left")
+            sub_right = tk.Label(
+                meta, text="", font=("Consolas", 7),
+                fg="#8FA0B8", bg=INPUT_BG, anchor="e",
+            )
+            sub_right.pack(side="right")
+            bar = tk.Canvas(
+                block, width=self._px(90), height=self._px(6),
+                bg=INPUT_BG, highlightthickness=0, bd=0,
+            )
+            bar._ui_skip_polish = True
+            bar.pack(fill="x")
+            vram_bar = None
+            if key == "gpu":
+                vram_bar = tk.Canvas(
+                    block, width=self._px(90), height=self._px(4),
+                    bg=INPUT_BG, highlightthickness=0, bd=0,
+                )
+                vram_bar._ui_skip_polish = True
+                vram_bar.pack(fill="x", pady=(self._px(3), 0))
+            if idx < 2:
+                tk.Frame(panel, bg="#1F2530", width=1).grid(
+                    row=0, column=col + 1, sticky="ns", pady=self._px(9)
+                )
+            self._sys_cards[key] = (val, bar, spark, sub_left, sub_right, vram_bar)
+
+        def _on_destroy(event=None):
+            if event is None or event.widget is self.win:
+                self._sys_poll_alive = False
+                self._stop_sys_metrics_poll()
+
+        self.win.bind("<Destroy>", _on_destroy, add="+")
+
+    def _draw_sys_bar(self, canvas, percent, *, color=None, radius=None):
+        """Render a smooth rounded pill progress bar on a Tk Canvas."""
+        w = max(self._px(60), int(canvas.winfo_width() or 0))
+        h = max(self._px(4), int(canvas.winfo_reqheight() or 6))
+        r = (h // 2) if radius is None else radius
+        canvas.delete("all")
+        # Track pill
+        canvas.create_rectangle(r, 0, max(r, w - r), h, fill="#222733", outline="")
+        canvas.create_oval(0, 0, h, h, fill="#222733", outline="")
+        canvas.create_oval(w - h, 0, w, h, fill="#222733", outline="")
+        if percent is not None and percent > 0.5:
+            fw = max(h, int(round(w * min(100.0, float(percent)) / 100.0)))
+            col = color or sys_metrics.load_bar_color(percent)
+            canvas.create_rectangle(r, 0, max(r, fw - r), h, fill=col, outline="")
+            canvas.create_oval(0, 0, h, h, fill=col, outline="")
+            canvas.create_oval(fw - h, 0, fw, h, fill=col, outline="")
+
+    def _draw_sys_spark(self, canvas, values, color):
+        """Render a subtle live sparkline curve of the recent 28 samples."""
+        if canvas is None:
+            return
+        w = max(self._px(40), int(canvas.winfo_width() or self._px(92)))
+        h = max(self._px(12), int(canvas.winfo_reqheight() or self._px(16)))
+        canvas.delete("all")
+        if not values:
+            canvas.create_line(0, h - 2, w, h - 2, fill="#262C38", width=1)
+            return
+        pts = list(values[-28:])
+        if len(pts) == 1:
+            pts = [pts[0], pts[0]]
+        step = w / float(max(1, len(pts) - 1))
+        coords = []
+        for i, v in enumerate(pts):
+            x = i * step
+            y = h - 2 - ((max(0.0, min(100.0, float(v))) / 100.0) * (h - 4))
+            coords.extend((x, y))
+        canvas.create_line(*coords, fill=color, width=2, smooth=True)
+
+    def _animate_sys_bars(self):
+        """Ease displayed bar values smoothly toward targets at ~16 fps."""
+        self._sys_anim_after = None
+        if not getattr(self, "_sys_poll_alive", False) or self._shown != "system":
+            return
+        cards = getattr(self, "_sys_cards", None)
+        if not cards:
+            return
+        moving = False
+        with contextlib.suppress(tk.TclError):
+            if not self.win.winfo_exists():
+                return
+            for key in ("cpu", "ram", "gpu", "vram"):
+                cur = self._sys_bar_disp[key]
+                tgt = self._sys_bar_target[key]
+                diff = tgt - cur
+                if abs(diff) > 0.3:
+                    cur = cur + diff * 0.38
+                    self._sys_bar_disp[key] = cur
+                    moving = True
+                else:
+                    cur = tgt
+                    self._sys_bar_disp[key] = cur
+            self._draw_sys_bar(cards["cpu"][1], self._sys_bar_disp["cpu"], color="#3B8EEA")
+            self._draw_sys_bar(cards["ram"][1], self._sys_bar_disp["ram"])
+            gpu_on = bool(getattr(self, "_sys_gpu_available", False))
+            self._draw_sys_bar(
+                cards["gpu"][1],
+                self._sys_bar_disp["gpu"] if gpu_on else None,
+                color="#A78BFA" if gpu_on else None,
+            )
+            if cards["gpu"][5] is not None:
+                self._draw_sys_bar(
+                    cards["gpu"][5],
+                    self._sys_bar_disp["vram"] if gpu_on else None,
+                    color="#38BDF8" if gpu_on else None,
+                )
+        if moving:
+            with contextlib.suppress(tk.TclError):
+                self._sys_anim_after = self.win.after(55, self._animate_sys_bars)
+
+    def _apply_sys_snapshot(self, snap):
+        """Update hardware specs, numeric readouts, sparklines, and animation targets."""
+        cards = getattr(self, "_sys_cards", None)
+        if not cards or not getattr(self, "_sys_poll_alive", False):
+            return
+        with contextlib.suppress(tk.TclError):
+            if not self.win.winfo_exists():
+                return
+            # CPU
+            val, _bar, spark, _sub_l, sub_r, _vb = cards["cpu"]
+            if snap.cpu_percent is None:
+                val.configure(text="\u2014", fg=DIM)
+            else:
+                val.configure(text=f"{snap.cpu_percent:.0f}%", fg="#FFFFFF")
+                self._sys_bar_target["cpu"] = snap.cpu_percent
+                self._sys_history["cpu"].append(snap.cpu_percent)
+                self._sys_history["cpu"] = self._sys_history["cpu"][-28:]
+                sub_r.configure(text="")
+            self._draw_sys_spark(spark, self._sys_history["cpu"], "#3B8EEA")
+            # RAM
+            val, _bar, spark, sub_l, sub_r, _vb = cards["ram"]
+            if snap.ram is None:
+                val.configure(text="\u2014", fg=DIM)
+            else:
+                used_g = sys_metrics.format_gb(snap.ram.used_mb)
+                tot_g = sys_metrics.format_gb(snap.ram.total_mb)
+                val.configure(text=f"{snap.ram.percent:.0f}%", fg="#FFFFFF")
+                sub_l.configure(text=self.tr("settings.res_app_ram", mb=snap.app_ram_mb))
+                sub_r.configure(text=f"{used_g}/{tot_g} GB")
+                self._sys_bar_target["ram"] = snap.ram.percent
+                self._sys_history["ram"].append(snap.ram.percent)
+                self._sys_history["ram"] = self._sys_history["ram"][-28:]
+            self._draw_sys_spark(
+                spark, self._sys_history["ram"],
+                sys_metrics.load_bar_color(snap.ram.percent if snap.ram else None),
+            )
+            # GPU + VRAM
+            val, _bar, spark, sub_l, sub_r, _vb = cards["gpu"]
+            if snap.gpu is None:
+                self._sys_gpu_available = False
+                val.configure(text="\u2014", fg=DIM)
+                sub_l.configure(text=self.tr("settings.res_no_gpu"))
+                sub_r.configure(text="")
+                self._sys_bar_target["gpu"] = 0.0
+                self._sys_bar_target["vram"] = 0.0
+            else:
+                self._sys_gpu_available = True
+                short_name = (
+                    snap.gpu.name.replace("NVIDIA GeForce ", "")
+                    .replace("NVIDIA ", "")
+                    .strip()
+                )
+                v_used = sys_metrics.format_gb(snap.gpu.used_mb)
+                v_tot = sys_metrics.format_gb(snap.gpu.total_mb)
+                val.configure(text=f"{snap.gpu.util_percent:.0f}%", fg="#FFFFFF")
+                gpu_label = short_name.replace(" GPU", "").strip()
+                sub_l.configure(text=gpu_label[:18] or "NVIDIA")
+                sub_r.configure(text=f"{v_used}/{v_tot} GB")
+                self._sys_bar_target["gpu"] = snap.gpu.util_percent
+                self._sys_bar_target["vram"] = snap.gpu.mem_percent
+                self._sys_history["gpu"].append(snap.gpu.util_percent)
+                self._sys_history["gpu"] = self._sys_history["gpu"][-28:]
+            self._draw_sys_spark(spark, self._sys_history["gpu"], "#A78BFA")
+            self._animate_sys_bars()
+
+    def _poll_sys_metrics(self, first=False):
+        self._sys_poll_after = None
+        if not getattr(self, "_sys_poll_alive", False) or self._shown != "system":
+            return
+        pending = getattr(self, "_sys_pending_snap", None)
+        if pending is not None:
+            self._sys_pending_snap = None
+            self._apply_sys_snapshot(pending)
+        if not getattr(self, "_sys_poll_busy", False):
+            self._sys_poll_busy = True
+
+            def _worker():
+                try:
+                    ram_mb = process_ram_mb()
+                except Exception:  # noqa: BLE001
+                    ram_mb = 0
+                try:
+                    snap = sys_metrics.sample_all(
+                        self._cpu_sampler, include_gpu=True, app_ram_mb=ram_mb
+                    )
+                    self._sys_pending_snap = snap
+                finally:
+                    self._sys_poll_busy = False
+
+            threading.Thread(target=_worker, daemon=True).start()
+        delay_ms = 250 if (first or getattr(self, "_sys_poll_busy", False)) else 1200
+        if getattr(self, "_sys_cards", None) and self._sys_cards["cpu"][0].cget("text") == "\u2014":
+            delay_ms = 300
+        with contextlib.suppress(tk.TclError):
+            if getattr(self, "_sys_poll_alive", False) and self._shown == "system":
+                self._sys_poll_after = self.win.after(
+                    delay_ms, lambda: self._poll_sys_metrics(first=False)
+                )
+
+    def _start_sys_metrics_poll(self):
+        if not hasattr(self, "_sys_cards"):
+            return
+        self._stop_sys_metrics_poll()
+        self._poll_sys_metrics(first=True)
+
+    def _stop_sys_metrics_poll(self):
+        for attr in ("_sys_poll_after", "_sys_anim_after"):
+            aid = getattr(self, attr, None)
+            if aid is not None:
+                with contextlib.suppress(tk.TclError):
+                    self.win.after_cancel(aid)
+                setattr(self, attr, None)
+
 
     def _build_footer(self):
         # Packed before the expanding content: on a short window (150%
         # scaling) the sections shrink and the buttons stay visible.
-        foot = self._foot = tk.Frame(self.win, bg=BG)
+        foot = self._foot = tk.Frame(self.win, bg=SIDE_BG)
         foot.pack(side="bottom", fill="x", before=self._main)
-        tk.Frame(foot, bg=LINE, height=self._px(1)).pack(
-            fill="x", padx=self._px(18), pady=(self._px(8), 0))
-        btns = tk.Frame(foot, bg=BG)
+        tk.Frame(foot, bg=LINE, height=self._px(1)).pack(fill="x")
+        btns = tk.Frame(foot, bg=SIDE_BG)
         btns.pack(fill="x", padx=self._px(18),
-                  pady=(self._px(8), self._px(12)))
-        tk.Button(btns, text=self.tr("settings.save"), command=self._save,
-                  width=11, bg=ACCENT, fg="white", relief="flat",
-                  activebackground="#1B6EC2", activeforeground="white",
-                  font=("Segoe UI", 10, "bold"), cursor="hand2",
-                  pady=self._px(4)).pack(side="right")
-        tk.Button(btns, text=self.tr("settings.cancel"),
-                  command=self.win.destroy, width=10, bg=FIELD_BG, fg=FG,
-                  relief="flat", activebackground="#2A2F38",
-                  activeforeground=FG, font=("Segoe UI", 10),
-                  cursor="hand2", pady=self._px(4)).pack(
-                      side="right", padx=(0, self._px(8)))
-        tk.Button(btns, text=self.tr("settings.reset"), command=self._reset,
-                  width=10, bg=FIELD_BG, fg=FG, relief="flat",
-                  activebackground="#2A2F38", activeforeground=FG,
-                  font=("Segoe UI", 10), cursor="hand2",
-                  pady=self._px(4)).pack(side="left")
+                  pady=(self._px(9), self._px(10)))
+        save_btn = tk.Button(btns, text=self.tr("settings.save"),
+                             command=self._save, width=12,
+                             font=("Segoe UI", 9, "bold"), cursor="hand2")
+        ui_theme.style_button(save_btn, kind="primary", px=self._px)
+        save_btn.configure(pady=self._px(5))
+        save_btn.pack(side="right")
+        cancel_btn = tk.Button(btns, text=self.tr("settings.cancel"),
+                               command=self.win.destroy, width=10,
+                               font=("Segoe UI", 9), cursor="hand2")
+        ui_theme.style_button(cancel_btn, kind="secondary", px=self._px)
+        cancel_btn.configure(pady=self._px(5))
+        cancel_btn.pack(side="right", padx=(0, self._px(8)))
+        reset_btn = tk.Button(btns, text=self.tr("settings.reset"),
+                              command=self._reset, width=10,
+                              font=("Segoe UI", 9), cursor="hand2")
+        ui_theme.style_button(reset_btn, kind="ghost", px=self._px)
+        reset_btn.configure(pady=self._px(5))
+        reset_btn.pack(side="left")
         tk.Label(btns, text=self.tr("settings.version", ver=VERSION),
-                 font=("Segoe UI", 9), fg=DIM,
-                 bg=BG).pack(side="left", padx=(self._px(12), 0))
+                 font=("Consolas", 8), fg=DIM,
+                 bg=SIDE_BG).pack(side="left", padx=(self._px(12), 0))
         self.save_status = tk.Label(btns, text="", font=("Segoe UI", 9),
-                                    fg="#9FE0A8", bg=BG)
+                                    fg=ui_theme.OK_FG, bg=SIDE_BG)
         self.save_status.pack(side="left", padx=(self._px(12), 0))
 
     def _fit_to_content(self, frames):
@@ -3475,8 +4047,8 @@ class SettingsWindow:
         rows[f] = rows.get(f, 0)
         label = tk.Label(f, text=text, justify="left", font=("Segoe UI", 10),
                          fg=FG, bg=BG, anchor="w", cursor="hand2")
-        self._auto_wrap(label)
-        label.grid(row=rows[f], column=0, sticky="w", padx=self._px(18),
+        self._auto_wrap(label, limit=560)
+        label.grid(row=rows[f], column=0, sticky="we", padx=self._px(18),
                    pady=self._px(4))
         toggle = _Toggle(f, var, self._px)
         toggle.grid(row=rows[f], column=1, sticky="e", padx=self._px(18),
