@@ -1,3 +1,42 @@
+## 0.7.0 — 2026-12-20
+
+### Added
+- **Unified CLI (`app/vibeforma.cmd`, `app/vibeforma/app.py`).** Single console
+  launcher with idempotent `--start`/`--stop`, `meetings list|show|chapters|search|export`
+  proxy, and live `meetings start|pause|resume|stop|status` controls over the named pipe.
+- **Custom text transforms (`app/hook.py`, `app/config.py`, `app/settings_window.py`).**
+  `stdin -> stdout` filter command (global and per `app_profiles`) with `shell=False`,
+  `PYTHONIOENCODING=utf-8` default, 256 KiB output cap, 1-30 s timeout, safe fallback
+  to original text, and `VF_PROCESS`/`VF_WINDOW`/`VF_LANG`/`VF_ENGINE` env vars.
+- **1:1 EN/RU voice commands & Voice commands tab (`app/commands_ui.py`,
+  `app/opencode_client.py`, `app/textrules.py`).** Exact parity across 4 RU/4 EN generic
+  rewrite triggers, 6 RU/6 EN direct prompt triggers, 5 RU/5 EN self-corrections,
+  4 RU/4 EN spoken list families, and 6 RU/6 EN format presets, plus an inline
+  Add/Edit/Delete editor for custom `config.json -> actions`.
+- **Local JSONL phrase archive (`app/archive.py`, `app/settings_window.py`).** Opt-in
+  archive with `monthly` (`archive/YYYY-MM.jsonl`) or `single` (`archive.jsonl`) layout,
+  `30d`/`90d`/`365d`/`forever` retention, optional `raw_text`, open file/folder buttons,
+  and atomic `MD`/`TXT`/`CSV` export.
+- **Inline `?` online-help links (`app/help_links.py`).** 48 compact `?` buttons across
+  all 12 Settings tabs, sections, and Meetings HUD, switching live between English and
+  Russian docs on `vibeforma.pro`.
+- **Statistics enhancements (`app/stats_ui.py`).** Period switcher (`30d`/`90d`/`All`),
+  Open `stats.json`, and formula-safe Export CSV.
+
+### Changed
+- **Grouped Settings sidebar (`app/settings_window.py`).** All 12 tabs organized under
+  4 subtle groups (`Core`, `Text & commands`, `Data & meetings`, `System`) preserving
+  search and responsive layout.
+- **Redesigned annotation overlay & one-click window capture (`app/annotate.py`).**
+  Rounded pill toolbar, circular color swatches, live `2/4/7 px` stroke width selector,
+  localized EN/RU labels, shortcut strip, `#2E86DE` hover highlight with shadow-free
+  `DWMWA_EXTENDED_FRAME_BOUNDS`, single-click snap, drag-for-region preserved, plus
+  `annotate_output`/`annotate_max_files`/`annotate_max_age_days` in Settings.
+- **Meetings HUD & app icons (`app/meeting_hud.py`, `app/assets/icon.png`,
+  `app/assets/icon.ico`).** `Segoe UI` transcript font, slimmer `5 px` quiet scrollbar,
+  brighter labels, bordered action pills, and new orbital monoline icon (including
+  `24x24` for 150% DPI).
+
 ## 0.6.9 — 2026-12-19
 
 ### Security

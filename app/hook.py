@@ -186,6 +186,7 @@ def run_transform(
         return text
 
     env = dict(os.environ)
+    env.setdefault("PYTHONIOENCODING", "utf-8")
     env["VF_PROCESS"] = str(process or "")
     env["VF_WINDOW"] = str(window or "")
     env["VF_LANG"] = str(lang or "")
