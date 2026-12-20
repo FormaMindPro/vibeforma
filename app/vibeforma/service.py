@@ -2106,7 +2106,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                     window = title
         lang = str(self.cfg.get("language") or "")
         engine = str(self.cfg.get("engine") or self.cfg.get("model") or "")
-        return hook_mod.run_transform(
+        return str(hook_mod.run_transform(
             command,
             text,
             timeout_s,
@@ -2115,7 +2115,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             window=window,
             lang=lang,
             engine=engine,
-        )
+        ))
 
     def _run_hook(self, text: str) -> None:
         """Hand the final text to the user's command in a daemon thread.
