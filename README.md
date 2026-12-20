@@ -39,7 +39,7 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 <p align="center">
   <sub>Press <code>Ctrl+Alt+Space</code> in any app, speak, pause — clean text appears where your cursor is.<br>
-  <a href="https://vibeforma.pro"><strong>Explore vibeforma.pro →</strong></a> &nbsp;·&nbsp; <a href="#whats-new-in-v069"><strong>What's new in v0.6.9 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-vs-hex-anomalycohex--and-alternatives"><strong>Compare with Hex →</strong></a></sub>
+  <a href="https://vibeforma.pro"><strong>Explore vibeforma.pro →</strong></a> &nbsp;·&nbsp; <a href="#whats-new-in-v070"><strong>What's new in v0.7.0 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-vs-hex-anomalycohex--and-alternatives"><strong>Compare with Hex →</strong></a></sub>
 </p>
 
 ---
@@ -50,22 +50,21 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 - **Russian-first, 99-language capable.** Run **GigaAM v4** (`v4_rnnt` / `v4_ctc`, CPU-fast Russian & English) or **Multilingual-v2** (21 languages) side-by-side with **faster-whisper** (~99 languages, CUDA float16 or CPU int8). Exact language pinning stops models from randomly guessing the wrong script.
 - **Zero-clutter Windows ergonomics.** Layout-independent `Shift+Insert` paste, focus-change protection (draft waits in the panel instead of pasting into the wrong window), clipboard restore, Windows Clipboard History exclusion, high-DPI UI, tray icon, and a Settings > Apps entry.
 - **Meetings without a bot.** Capture your mic (`You`) and system audio (`Them`) locally via WASAPI loopback, monitor live dual meters in the portrait Meetings HUD, search transcripts in RU/EN, and export Markdown, SRT, or VTT — no calendar bot invited to the call.
-- **Built for AI agents & developers.** Ships with a named-pipe CLI, a standalone `meetings_cli.py`, **8 MCP tools** over stdio, OpenAI-compatible HTTP endpoints (`/v1`, `/whisper/v1`, `/gigaam/v1`), an optional **OpenCode V2** post-ASR rewrite client, and a **VoiceStudio** external ASR slot.
+- **Built for AI agents & developers.** Ships with a unified `vibeforma.cmd` CLI, named-pipe control, standalone `meetings_cli.py`, **8 MCP tools** over stdio, OpenAI-compatible HTTP endpoints (`/v1`, `/whisper/v1`, `/gigaam/v1`), an optional **OpenCode V2** post-ASR rewrite client, custom `stdin -> stdout` text transforms, and a **VoiceStudio** external ASR slot.
 
 ---
 
-## What's new in v0.6.9
+## What's new in v0.7.0
 
-`v0.6.9` completes a full deep-audit hardening pass across security, engines, APIs, Meetings, UI, and CI:
+`v0.7.0` turns VibeForma into a more scriptable, navigable, and visually cohesive Windows voice workspace:
 
-- **Verified installer & updater (`SHA256SUMS`).** Checks the downloaded release `install.ps1` against `SHA256SUMS`, blocks non-HTTPS redirects, hardens named-pipe DACL and `uninstall.cmd` path quoting, excludes copied API tokens from Windows Clipboard History, and strips dictated words from `dictlearn` failure logs.
-- **VoiceStudio external ASR reliability.** Fixes `external_asr_url` startup, cache invalidation on settings change, and `model=""` handling so you can reuse VoiceStudio (`http://127.0.0.1:3900`) without downloading duplicate Whisper weights.
-- **Pinned `/gigaam/v1` API routing.** Routes `/gigaam/v1` cleanly to GigaAM regardless of the active dictation engine and never silently substitutes Whisper.
-- **GigaAM batch `inference_mode()`.** Runs batched decoding under `torch.inference_mode()` and filters `<320`-sample tail slices for faster, crash-free long-file transcription.
-- **Non-Latin `HoldHotkey` fix.** Hold-to-talk now works reliably on Russian and other non-Latin keyboard layouts; `Recorder._q` cleanup prevents stale audio buffers.
-- **WASAPI Meetings & resilient storage.** Fixes cross-thread WASAPI loopback teardown, corrupt JSON/JSONL recovery, and 3-letter root stemming in Meeting search.
-- **64-bit Win32 ABI & UI polish.** Corrects 64-bit signatures in `winfx.py`, fixes annotation toolbar sizing, tray update menu crash, `Ctrl+K` quick-jump interception, and high-DPI window bounds.
-- **Hardened `release.yml` CI.** Tightened release workflow gates ensure every published archive ships verified and reproducible.
+- **Unified CLI (`app/vibeforma.cmd`).** Adds a single launcher entrypoint supporting `--start`, `--stop`, and `meetings list|show|chapters|search|export|start|pause|resume|stop|status` alongside the existing pipe and file-transcription flags.
+- **Custom `stdin -> stdout` text transforms.** Run any local filter globally or per app profile with `VF_PROCESS`, `VF_WINDOW`, `VF_LANG`, and `VF_ENGINE` passed in the environment and safe fallback to the original text on failure.
+- **Strict 1:1 EN/RU voice commands & prompt triggers.** Balances trigger parity (`4+4` generic, `6+6` prompt, `5+5` self-corrections, `4+4` list families, `6+6` presets) and adds a dedicated **Voice commands** tab with an `actions` editor.
+- **Local JSONL phrase archive & richer Statistics.** Opt-in JSONL archive (`monthly`/`single`, `30d`/`90d`/`365d`/`forever` retention, `raw_text`, `MD`/`TXT`/`CSV` export) plus Statistics `30d`/`90d`/`All` views, **Open `stats.json`**, and **Export CSV**.
+- **Inline help & grouped Settings sidebar.** Adds 48 inline `?` online-help links pointing dynamically to RU/EN pages on `vibeforma.pro` and organizes all 12 Settings tabs into a grouped 4-block sidebar.
+- **Redesigned annotation overlay & one-click window capture.** Refreshes the drawing overlay (`2/4/7 px` strokes, round swatches, pill buttons, shortcut strip) and adds **one-click window capture** via `DWMWA_EXTENDED_FRAME_BOUNDS`.
+- **Polished Meetings HUD & new app icon.** Upgrades the translucent Meetings HUD (`Segoe UI`, `?` help button, `5 px` scrollbar, bordered bottom pills) and introduces a new orbital app and tray icon.
 
 See [CHANGELOG.md](CHANGELOG.md) or [vibeforma.pro/changelog](https://vibeforma.pro/changelog/) for the full release history.
 
@@ -77,29 +76,33 @@ See [CHANGELOG.md](CHANGELOG.md) or [vibeforma.pro/changelog](https://vibeforma.
 | --- | --- |
 | **Dictation & hotkeys** | Global `Ctrl+Alt+Space` (remappable), toggle or hold-to-talk (works on non-Latin layouts), VAD auto-stop, continuous mode without a 120 s cut, `Esc` cancel, `Normal` / `Accurate` / `Fast` quality presets. |
 | Insertion | Layout-independent `Shift+Insert` into the window focused at the hotkey. If focus changed while you spoke, the text waits in the panel draft with Edit, Copy, Insert, and Cancel actions. |
-| **Screenshot + drawing (`CF_DIB`)** | 2-step multi-monitor region or full-screen capture with pen, box, arrow, numbered pointers, and `Ctrl+Z`. Pastes directly via Windows `CF_DIB` clipboard with zero leftover PNG files (optional OpenCode V2 vision summary). |
-| **Meetings without a bot + Portrait HUD** | Opt-in dual-stream local recording (mic `You` + WASAPI loopback `Them`) with automatic reconnect, dictation priority (`pause()`/`resume()`), borderless topmost portrait panel (`348×560`), live dual audio meters, heuristic chapters/summary, Markdown/SRT/VTT exports, and `_trash/` retention. |
-| **Search + CLI + 8 MCP tools** | Full-text meeting search (exact phrase, RU/EN prefix stemming, fuzzy match, `--since`/`--from`/`--to`), standalone `meetings_cli.py`, named-pipe service CLI, and 8 stdio MCP tools (3 transcription + 5 offline-safe read-only Meetings tools). |
-| **OpenCode Go cleanup & per-app profiles** | Opt-in loopback integration with OpenCode V2 (`service.json` discovery, `opencode-go` priority, `opencode_min_words` short-dictation bypass, voice rewrite trigger, `agent_prompt` mode, local style guide file, fail-open). Per-app profiles apply custom dictionary terms and snippets per window. |
+| **Screenshot + drawing (`CF_DIB`)** | 2-step multi-monitor region, full-screen, or one-click window capture (`DWMWA_EXTENDED_FRAME_BOUNDS`) with `2/4/7 px` pen, box, arrow, numbered pointers, shortcut strip, and `Ctrl+Z`. Pastes directly via Windows `CF_DIB` clipboard with zero leftover PNG files (optional OpenCode V2 vision summary). |
+| **Meetings without a bot + Portrait HUD** | Opt-in dual-stream local recording (mic `You` + WASAPI loopback `Them`) with automatic reconnect, dictation priority (`pause()`/`resume()`), translucent topmost portrait panel (`348×560`, `Segoe UI`, `?` help, `5 px` scrollbar, bordered bottom pills), live dual audio meters, heuristic chapters/summary, Markdown/SRT/VTT exports, and `_trash/` retention. |
+| **Search + CLI + 8 MCP tools** | Full-text meeting search (exact phrase, RU/EN prefix stemming, fuzzy match, `--since`/`--from`/`--to`), unified `app/vibeforma.cmd` CLI (`--start`/`--stop`/`meetings`), standalone `meetings_cli.py`, and 8 stdio MCP tools (3 transcription + 5 offline-safe read-only Meetings tools). |
+| **OpenCode Go, voice commands & transforms** | Opt-in loopback integration with OpenCode V2 (`service.json`, `opencode-go` priority, `opencode_min_words`, local style guide, fail-open). Strict 1:1 EN/RU voice commands & direct prompt triggers with a **Voice commands** tab and `actions` editor, plus global/per-app `stdin -> stdout` text transforms (`VF_PROCESS`/`VF_WINDOW`/`VF_LANG`/`VF_ENGINE`, safe fallback). |
 | **VoiceStudio external ASR** | Point `external_asr_url` at VoiceStudio (`http://127.0.0.1:3900`) or any OpenAI-compatible ASR server to share models and VRAM; `--external-asr-url` skips downloading local Whisper weights during install. |
 | **Two pinned HTTP API channels** | Off by default, loopback-only (`127.0.0.1`) with token auth. Exposes `/v1` (active engine), `/whisper/v1` (always Whisper), and `/gigaam/v1` (always GigaAM) with `/health`, `/capabilities`, `/v1/audio/transcriptions`, and `/jobs`. |
 | **File & folder batch transcription** | Audio and video files go through the same engine (`mp4`, `mkv`, `mov`, `webm`, `mp3`, `wav`, `m4a`, `m4b`, `ogg`, `flac`) via PyAV (no external ffmpeg) into `TXT`, `JSON`, `SRT`, or `VTT`. Recursive folder batches mirror the directory tree; files >= 60 s run batched with dictation priority. |
-| **Dictionary, snippets, history & stats** | Terms fed into `hotwords` and longest-match replacements, spoken snippet expansions, opt-in `history.jsonl` (last 100 takes) + optional `history_audio` (200 MiB cap with per-entry re-recognition), and numbers-only statistics. |
+| **Dictionary, archive & stats** | Terms fed into `hotwords` and longest-match replacements, spoken snippet expansions, opt-in `history.jsonl` (last 100 takes) + `history_audio` (200 MiB cap), local JSONL phrase archive (`monthly`/`single`, `30d`/`90d`/`365d`/`forever`, `raw_text`, `MD`/`TXT`/`CSV` export), and Statistics (`30d`/`90d`/`All`, Open `stats.json`, Export CSV). |
 | **Security & verified updates** | Background checks every 2 h (configurable / disableable), `SHA256SUMS` verification for archives and `install.ps1`, HTTPS-only redirects, `uninstall.cmd --remove-data` / `--keep-data`, and built-in `--doctor` diagnostics. |
 
 ---
 
-## Interface at a glance (v0.6.9)
+## Interface at a glance (v0.7.0)
 
 <table>
   <tr>
-    <td align="center" width="38%">
-      <img src="docs/screenshots/meeting-hud-en.png" alt="VibeForma portrait Meetings HUD (You / Them dual meters, live search, pause/stop, export pills)" width="100%"><br>
-      <sub><strong>Portrait Meetings HUD</strong> — dual <code>You</code> / <code>Them</code> capture, search, pause/resume, MD/SRT/Notes</sub>
+    <td align="center" width="18%">
+      <img src="docs/screenshots/meeting-hud-en.png" alt="VibeForma translucent portrait Meetings HUD (You / Them dual meters, live search, pause/stop, bordered export pills)" width="100%"><br>
+      <sub><strong>Meetings HUD</strong> — dual <code>You</code> / <code>Them</code> capture, search, <code>?</code> help, MD/SRT/Notes</sub>
     </td>
-    <td align="center" width="62%">
-      <img src="docs/screenshots/annotate-editor-en.png" alt="VibeForma screenshot and drawing editor (pen, box, arrow, numbered points, CF_DIB clipboard paste)" width="100%"><br>
-      <sub><strong>Screenshot + Draw Editor</strong> — pen, box, arrow, numbered points, direct <code>CF_DIB</code> paste</sub>
+    <td align="center" width="40%">
+      <img src="docs/screenshots/settings-commands-en.png" alt="VibeForma Settings Voice commands tab with grouped 4-block sidebar, inline help links, and 1:1 EN/RU trigger editor" width="100%"><br>
+      <sub><strong>Voice commands &amp; 12-tab Settings</strong> — grouped 4-block sidebar, 48 inline <code>?</code> links, <code>actions</code> editor</sub>
+    </td>
+    <td align="center" width="42%">
+      <img src="docs/screenshots/annotate-editor-en.png" alt="VibeForma redesigned annotation overlay (2/4/7 px strokes, round swatches, pill buttons, shortcut strip, one-click window capture)" width="100%"><br>
+      <sub><strong>Screenshot + Draw Overlay</strong> — one-click window capture, <code>2/4/7 px</code> pen, swatches, <code>CF_DIB</code> paste</sub>
     </td>
   </tr>
 </table>
@@ -116,7 +119,7 @@ Here is an honest, side-by-side look at how they differ (snapshot date: **Decemb
   <img src="docs/vibeforma-vs-hex.jpg" alt="VibeForma and Hex — two local-first voice tools linked through OpenCode" width="100%">
 </p>
 
-| Capability | VibeForma (v0.6.9) | Hex (`anomalyco/hex`) |
+| Capability | VibeForma (v0.7.0) | Hex (`anomalyco/hex`) |
 | --- | --- | --- |
 | **Language / Runtime** | Python 3.10–3.14 (`.venv`, source copy, Tk UI) | Native Rust (no Electron) |
 | **Platforms** | Windows 10/11 (x64, ARM64) | macOS, Windows, Linux |
@@ -124,10 +127,10 @@ Here is an honest, side-by-side look at how they differ (snapshot date: **Decemb
 | **Russian speech quality** | First-class: GigaAM v4 (`v4_rnnt`/`v4_ctc`) CPU-fast + pinned `ru` + RU UI & docs | Whisper / multilingual local models; no GigaAM |
 | **External ASR slot (VoiceStudio)** | Yes — `external_asr_url` preset + `--external-asr-url` install flag | Not a built-in VoiceStudio preset |
 | **Meetings without a bot** | Yes — dual-stream WASAPI capture, Portrait HUD, chapters, MD/SRT/VTT | Experimental (Labs speaker diarization) |
-| **Screenshot + draw paste** | Yes — multi-monitor capture, pen/box/arrow/points, direct `CF_DIB` paste | Experimental (Labs screen annotations) |
+| **Screenshot + draw paste** | Yes — multi-monitor region & one-click window capture, `2/4/7 px` pen/box/arrow/points, direct `CF_DIB` paste | Experimental (Labs screen annotations) |
 | **OpenCode ecosystem** | Compatible consumer (`service.json`, `/api/experimental/generate/text`, fail-open) | First-party from Anomaly (creators of OpenCode) |
 | **Local HTTP API & MCP** | Yes — `/v1`, `/whisper/v1`, `/gigaam/v1` + 8 stdio MCP tools | Dictation-first; no pinned multi-engine HTTP/MCP server |
-| **Searchable CLI** | Yes — named-pipe `run.cmd` CLI + standalone `meetings_cli.py` | Minimal push-to-talk UX |
+| **Searchable CLI** | Yes — unified `app/vibeforma.cmd` CLI + standalone `meetings_cli.py` | Minimal push-to-talk UX |
 | **Verified Windows installer** | One-line `install.ps1` with `SHA256SUMS` check & Settings > Apps entry | Standard cross-platform builds |
 | **License / Price** | Free, MIT | Free, MIT |
 
@@ -196,24 +199,27 @@ Other installer flags: `--model <name>`, `--models <ids>`, `--input-device <name
 
 ## For developers & AI agents
 
-### Named-pipe CLI & standalone Meetings CLI
+### Unified CLI, named pipe & standalone Meetings CLI
 
-Talk to the running service over `\\.\pipe\VibeForma-<user>` (no open port required):
+Use `app/vibeforma.cmd` as a single entrypoint for service lifecycle, dictation, transcription, and Meetings over `\\.\pipe\VibeForma-<user>` (no open port required):
+
+```powershell
+app\vibeforma.cmd --start
+app\vibeforma.cmd --status
+app\vibeforma.cmd meetings start
+app\vibeforma.cmd meetings search "budget" --since 2026-11-01 --json
+app\vibeforma.cmd meetings export <meeting_id> --format md
+app\vibeforma.cmd --stop
+```
+
+`run.cmd` and the standalone `meetings_cli.py` remain available for direct scripting and offline access:
 
 ```powershell
 run.cmd --toggle
-run.cmd --status
 run.cmd --transcribe "D:\video\talk.mp4" --lang ru --format srt --json
 run.cmd --transcribe-folder "D:\media" --recursive --out "D:\out" --format all
 run.cmd --doctor
-```
-
-Search and export saved Meetings **without starting the service**:
-
-```powershell
 .venv\Scripts\python.exe app\meetings_cli.py list
-.venv\Scripts\python.exe app\meetings_cli.py search "budget" --since 2026-11-01 --json
-.venv\Scripts\python.exe app\meetings_cli.py export <meeting_id> --format md
 ```
 
 ### 8 MCP tools (stdio)
@@ -243,7 +249,7 @@ Off by default. Enable it in **Settings → Connection**. One loopback listener 
 
 Routes on every entry: `GET /health`, `GET /capabilities`, `POST /v1/audio/transcriptions`, and `POST/GET/DELETE /jobs`. Discovery is published without secrets in `%LOCALAPPDATA%\VibeForma\location.json` (`schema: 2`, `base_url`, `active_engine`, `active_model`, `engines[]`, `pipe`, `launcher`). Multi-instance launches publish `location.<pid>.json` sidecars without overwriting the primary file.
 
-**Stdin hook:** Set `hook_command` in **Settings → System** to pass recognized UTF-8 text to any command on stdin without a shell (1–30 s timeout).
+**Custom text transforms:** Configure a global or per-app `stdin -> stdout` transform command to rewrite recognized UTF-8 text without a shell (`VF_PROCESS`, `VF_WINDOW`, `VF_LANG`, `VF_ENGINE` env vars; safe fallback on error). See **Settings → System** for `hook_command` (1–30 s timeout).
 
 ---
 
@@ -266,7 +272,7 @@ Routes on every entry: `GET /health`, `GET /capabilities`, `POST /v1/audio/trans
 ## Repository layout
 
 <details>
-<summary><strong>Files &amp; modules (v0.6.9)</strong></summary>
+<summary><strong>Files &amp; modules (v0.7.0)</strong></summary>
 
 ```text
 app/
@@ -279,7 +285,10 @@ app/
   gigaam_files.py         GigaAM file transcription (VAD intervals, inference_mode batches)
   external_asr.py         OpenAI-compatible external ASR client (VoiceStudio preset)
   opencode_client.py      opt-in OpenCode V2 loopback post-ASR rewriting client
-  annotate.py             multi-monitor screenshot capture, drawing editor, CF_DIB paste
+  annotate.py             multi-monitor & one-click window capture, redesigned overlay, CF_DIB paste
+  archive.py              local JSONL phrase archive (retention, raw_text, MD/TXT/CSV export)
+  commands_ui.py          Voice commands Settings tab and actions editor
+  help_links.py           dynamic RU/EN vibeforma.pro inline help links
   meetings.py             dual-stream local meeting store, exports, _trash retention
   meetings_cli.py         standalone Meetings CLI (list/show/chapters/search/export)
   meetings_ui.py          Meetings Settings tab (tkinter)
@@ -297,7 +306,8 @@ app/
   insert.py               layout-independent Shift+Insert, clipboard restore, focus guard
   hotkey.py               global hotkey listener (layout-independent hold/toggle)
   hud.py                  monitoring panel (tkinter, own thread)
-  settings_window.py      11-tab settings dialog with Ctrl+K quick jump
+  settings_window.py      12-tab settings dialog (4-block sidebar, inline ? links, Ctrl+K)
+  stats_ui.py             Statistics Settings tab (30d/90d/All, Open stats.json, Export CSV)
   window_layout.py        shared geometry and monitor placement helpers
   winfx.py                64-bit Win32 DPI, rounding, and window styling helpers
   tray.py                 system tray icon and menu (pystray)
@@ -308,6 +318,7 @@ app/
   assets/                 icon.png, icon.ico
   requirements*.txt       base, CUDA, and GigaAM (CPU index, hashed) dependencies
   mcp.cmd                 MCP stdio server launcher
+  vibeforma.cmd           unified CLI launcher (--start/--stop/meetings)
   run.cmd                 service / CLI launcher
   uninstall.cmd / .py     uninstaller (shortcuts, Apps entry, --remove-data/--keep-data)
 install.cmd / .ps1 / .py  one-command bootstrap and installer entry point
