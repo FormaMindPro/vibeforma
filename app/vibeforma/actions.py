@@ -115,7 +115,10 @@ class HistoryActions(ServiceHost):
             return True
         # A saved fragment ("usb") may name a device by substring, but never
         # when another listed device matches the saved text exactly.
-        names = [str(other).lower() for other in self.input_device_names()]
+        try:
+            names = [str(other).lower() for other in self.input_device_names()]
+        except (ImportError, OSError):
+            names = []
         if current in names:
             return False
         return current in lowered
