@@ -39,7 +39,7 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 <p align="center">
   <sub>Press <code>Ctrl+Alt+Space</code> in any app, speak, pause — clean text appears where your cursor is.<br>
-  <a href="https://vibeforma.pro"><strong>Explore vibeforma.pro →</strong></a> &nbsp;·&nbsp; <a href="#whats-new-in-v070"><strong>What's new in v0.7.0 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-vs-hex-anomalycohex--and-alternatives"><strong>Compare with Hex →</strong></a></sub>
+  <a href="https://vibeforma.pro"><strong>Explore vibeforma.pro →</strong></a> &nbsp;·&nbsp; <a href="#whats-new-in-v073"><strong>What's new in v0.7.3 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-vs-hex-anomalycohex--and-alternatives"><strong>Compare with Hex →</strong></a></sub>
 </p>
 
 ---
@@ -54,9 +54,17 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 ---
 
-## What's new in v0.7.0
+## What's new in v0.7.3
 
-`v0.7.0` turns VibeForma into a more scriptable, navigable, and visually cohesive Windows voice workspace:
+`v0.7.3` hardens the 0.7 line on top of the new dark Settings, live system telemetry, one-click engine switching and a draggable screenshot editor (v0.7.1 and v0.7.2):
+
+- **No more silent hangs.** A failed model download, a stalled mirror, a broken status check or a damaged `config.json` now end in a visible message (an unreadable config is copied to `config.json.corrupt` first).
+- **Safer defaults.** Bare keys can no longer be a global hotkey, screenshot clean-up only touches its own captures, turning history off asks first, and multi-format file jobs write all files or none.
+- **Voice commands in sync.** "Format this as a prompt" is a documented direct prompt trigger (with its Russian counterpart), and the help lists exactly what the recognizer accepts in each language.
+
+**Introduced in v0.7.0:**
+
+`v0.7.0` turned VibeForma into a more scriptable, navigable, and visually cohesive Windows voice workspace:
 
 - **Unified CLI (`app/vibeforma.cmd`).** Adds a single launcher entrypoint supporting `--start`, `--stop`, and `meetings list|show|chapters|search|export|start|pause|resume|stop|status` alongside the existing pipe and file-transcription flags.
 - **Custom `stdin -> stdout` text transforms.** Run any local filter globally or per app profile with `VF_PROCESS`, `VF_WINDOW`, `VF_LANG`, and `VF_ENGINE` passed in the environment and safe fallback to the original text on failure.
@@ -88,7 +96,7 @@ See [CHANGELOG.md](CHANGELOG.md) or [vibeforma.pro/changelog](https://vibeforma.
 
 ---
 
-## Interface at a glance (v0.7.0)
+## Interface at a glance (v0.7.3)
 
 <table>
   <tr>
@@ -119,7 +127,7 @@ Here is an honest, side-by-side look at how they differ (snapshot date: **Decemb
   <img src="docs/vibeforma-vs-hex.jpg" alt="VibeForma and Hex — two local-first voice tools linked through OpenCode" width="100%">
 </p>
 
-| Capability | VibeForma (v0.7.0) | Hex (`anomalyco/hex`) |
+| Capability | VibeForma (v0.7.3) | Hex (`anomalyco/hex`) |
 | --- | --- | --- |
 | **Language / Runtime** | Python 3.10–3.14 (`.venv`, source copy, Tk UI) | Native Rust (no Electron) |
 | **Platforms** | Windows 10/11 (x64, ARM64) | macOS, Windows, Linux |
@@ -272,7 +280,7 @@ Routes on every entry: `GET /health`, `GET /capabilities`, `POST /v1/audio/trans
 ## Repository layout
 
 <details>
-<summary><strong>Files &amp; modules (v0.7.0)</strong></summary>
+<summary><strong>Files &amp; modules (v0.7.3)</strong></summary>
 
 ```text
 app/

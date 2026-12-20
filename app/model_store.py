@@ -33,6 +33,9 @@ import model_files
 import model_folders
 
 CHUNK = 262144
+# A stalled mirror must not hold the worker forever: every socket read gives
+# up after this many seconds.
+NETWORK_TIMEOUT_S = 60
 
 # module attribute, not the urllib call site, so a test can substitute the
 # stream without any network (the same shape urlopen returns: read/info)
@@ -249,22 +252,29 @@ def _stream(
     cancel: threading.Event | None,
     counter: dict[str, int],
 ) -> None:
-    with urlopen(url) as source:
-        with contextlib.suppress(TypeError, ValueError):
-            counter["total"] += int(source.info().get("Content-Length") or 0)
-        _tick(progress, phase="download", name=entry.id,
-              done=counter["done"], total=max(counter["total"], 1))
-        with open(target, "wb") as out:
-            while True:
-                _check_cancel(entry.id, cancel)
-                chunk = source.read(CHUNK)
-                if not chunk:
-                    break
-                out.write(chunk)
-                counter["done"] += len(chunk)
-                _tick(progress, phase="download", name=entry.id,
-                      done=counter["done"],
-                      total=max(counter["total"], counter["done"]))
+    try:
+        with urlopen(url, timeout=NETWORK_TIMEOUT_S) as source:
+            with contextlib.suppress(TypeError, ValueError):
+                counter["total"] += int(
+                    source.info().get("Content-Length") or 0)
+            _tick(progress, phase="download", name=entry.id,
+                  done=counter["done"], total=max(counter["total"], 1))
+            with open(target, "wb") as out:
+                while True:
+                    _check_cancel(entry.id, cancel)
+                    chunk = source.read(CHUNK)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    counter["done"] += len(chunk)
+                    _tick(progress, phase="download", name=entry.id,
+                          done=counter["done"],
+                          total=max(counter["total"], counter["done"]))
+    except OSError as exc:
+        # URLError, HTTPError, timeouts and resets are all OSError: the
+        # caller answers with a named failure instead of a dead thread.
+        raise DownloadFailed(
+            f"GigaAM {entry.id}: download failed ({exc})") from exc
 
 
 def _md5(path: str) -> str:

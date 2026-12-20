@@ -232,7 +232,8 @@ class MeetingStore:
             audio_saved=bool(audio_saved),
         )
         self._save_meta(record)
-        open(os.path.join(folder, "transcript.jsonl"), "a", encoding="utf-8").close()
+        with open(os.path.join(folder, "transcript.jsonl"), "a", encoding="utf-8"):
+            pass
         return record
 
     def _save_meta(self, record: MeetingRecord) -> None:

@@ -1598,7 +1598,8 @@ class Hud:
                 hint = self.svc.tr("hud.recording_path", path=recording_path)
             else:
                 hint = self.svc.tr("hud.mic_hint", device=st.get("device") or "")
-            if (key == "recording" and float(st.get("level", 0)) < 0.003):
+            if (key == "recording" and not recording_path
+                    and float(st.get("level", 0)) < 0.003):
                 hint += self.svc.tr("hud.silence_warn")
             # The language note belongs to this line too, and takes it over
             # while fresh: it is the one thing to read after the take. It
@@ -1646,7 +1647,15 @@ class Hud:
             self.last.configure(text="" if privacy or age > LAST_TTL_S
                                 else last)
         except Exception as e:  # noqa: BLE001 - the HUD thread must survive any Tk failure
-            self.log.warning("HUD tick: %s", e)
+            # The loop re-arms every 120 ms: report one distinct failure at
+            # most once a minute instead of eight lines a second.
+            now = time.monotonic()
+            note = str(e)
+            if (note != getattr(self, "_tick_err_note", None)
+                    or now - getattr(self, "_tick_err_at", 0.0) > 60.0):
+                self._tick_err_note = note
+                self._tick_err_at = now
+                self.log.warning("HUD tick: %s", e)
         if self.state.get("exit"):
             with contextlib.suppress(Exception):
                 self.root.quit()

@@ -37,6 +37,9 @@ _ICON_PNG = os.path.join(
 RESERVED = frozenset({
     "ctrl+alt+delete", "alt+f4", "alt+tab", "ctrl+esc",
     "ctrl+shift+esc", "cmd+l", "cmd+d", "cmd+e",
+    # Editing shortcuts every application relies on.
+    "ctrl+a", "ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+y",
+    "ctrl+s",
 })
 DEFAULT_HOTKEY = "ctrl+alt+space"
 TEST_SECONDS = 4.0
@@ -73,6 +76,25 @@ def reserved_conflict(combo):
     return norm if norm in RESERVED else ""
 
 
+# Keys that never type a character, so they are safe as a global hotkey on
+# their own: function keys and the rarely used system keys.
+_STANDALONE_KEYS = frozenset({
+    "pause", "scroll_lock", "print_screen", "menu", "insert",
+})
+
+
+def _has_command_modifier(mods):
+    """True when Ctrl, Alt or the Windows key is part of the combination."""
+    return any(m in ("ctrl", "alt", "cmd") for m in mods)
+
+
+def _is_standalone_key(key):
+    """Function keys F1-F24 and the system keys above need no modifier."""
+    if key in _STANDALONE_KEYS:
+        return True
+    return (len(key) in (2, 3) and key[0] == "f" and key[1:].isdigit()
+            and 1 <= int(key[1:]) <= 24)
+
 def validate_hotkey(combo):
     """(ok, code, warning) for a hotkey combination.
 
@@ -90,6 +112,10 @@ def validate_hotkey(combo):
         return False, "invalid", ""
     if tokens.count(keys[0]) > 1:
         return False, "invalid", ""
+    if not _has_command_modifier(mods) and not _is_standalone_key(keys[0]):
+        # A bare printable key (or Shift plus a letter) would start dictation
+        # on every keystroke in every application.
+        return False, "needs_modifier", ""
     try:
         from pynput import keyboard
     except ImportError:

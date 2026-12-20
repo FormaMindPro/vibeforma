@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import json
+import logging
 import os
 import sys
 import threading
@@ -815,7 +816,11 @@ def _create_event(name: str) -> int:
 def _watch_event(handle: int, callback: Callable[[], None]) -> None:
     kernel32 = _events_kernel32()
     while kernel32.WaitForSingleObject(handle, _INFINITE) == _WAIT_OBJECT_0:
-        callback()
+        try:
+            callback()
+        except Exception:
+            logging.getLogger("vibeforma").exception(
+                "Signal callback failed; the watcher keeps running")
 
 
 def run_cli(command: str, *, status_file: str | None = None,

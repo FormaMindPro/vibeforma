@@ -65,7 +65,7 @@ def test_command_rows_filtering():
     assert len([r for r in oc_rows if r["group"] == "mode"]) == 2
     assert len([r for r in oc_rows if r["group"] == "preset"]) == 6
     assert len([r for r in oc_rows if r["group"] == "trigger"]) == 4
-    assert len([r for r in oc_rows if r["group"] == "prompt_trigger"]) == 6
+    assert len([r for r in oc_rows if r["group"] == "prompt_trigger"]) == 7
     assert len(action_rows) == 1
 
 

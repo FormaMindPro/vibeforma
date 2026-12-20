@@ -906,6 +906,13 @@ class SettingsOps(ServiceHost):
                 self._publish_model_manager("download", model_id, False,
                                            exc.code, str(exc))
                 return
+            except Exception as exc:
+                self.log.exception("Model %s download crashed: %s",
+                                   model_id, exc)
+                progress.update(phase="error", name=model_id, detail=str(exc))
+                self._publish_model_manager("download", model_id, False,
+                                            "DownloadFailed", str(exc))
+                return
             already = outcome == "already"
             self._adopt_downloaded_model(entry)
             progress.update(phase="done", name=model_id,

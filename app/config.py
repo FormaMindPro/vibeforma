@@ -3,13 +3,14 @@ import contextlib
 import json
 import math
 import os
+import shutil
 import threading
 from typing import Any
 
 import dictionary
 import snippets
 
-VERSION = "0.7.2"
+VERSION = "0.7.3"
 
 SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
 # The service folder holds run.cmd and main.py both in a source checkout
@@ -220,6 +221,50 @@ DEFAULTS = {
 }
 
 
+def _coerce_value(default: Any, value: Any) -> Any:
+    """Keep `value` when it has the type of its default, else repair it.
+
+    Only plain numbers and booleans are checked: they are what the settings
+    window and the recorder feed to `int()`/`float()`. A numeric string is
+    converted; anything unusable falls back to the default.
+    """
+    if isinstance(default, bool):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            return value.strip().lower() == "true"
+        return default
+    if isinstance(default, (int, float)):
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, (int, float)):
+            if isinstance(value, float) and not math.isfinite(value):
+                return default
+            return value
+        if isinstance(value, str):
+            try:
+                number = float(value.strip())
+            except ValueError:
+                return default
+            if not math.isfinite(number):
+                return default
+            return int(number) if isinstance(default, int) else number
+        return default
+    return value
+
+
+def _backup_unreadable_config() -> None:
+    """Keep a copy of a config.json that does not parse, before a save can
+    replace it with defaults (the HTTP token, dictionary and snippets live
+    there). A newer unreadable file refreshes the copy; an old copy is kept
+    while the file is unchanged."""
+    backup = CONFIG_PATH + ".corrupt"
+    with contextlib.suppress(OSError):
+        if (not os.path.exists(backup)
+                or os.path.getmtime(backup) < os.path.getmtime(CONFIG_PATH)):
+            shutil.copy2(CONFIG_PATH, backup)
+
+
 def load() -> dict[str, Any]:
     cfg = dict(DEFAULTS)
     try:
@@ -230,7 +275,14 @@ def load() -> dict[str, Any]:
         # would raise TypeError, so a non-dict reads as a missing file.
         if isinstance(data, dict):
             cfg.update(data)
-    except (OSError, ValueError):
+            for key, default in DEFAULTS.items():
+                if key in data:
+                    cfg[key] = _coerce_value(default, data[key])
+        else:
+            _backup_unreadable_config()
+    except ValueError:
+        _backup_unreadable_config()
+    except OSError:
         pass
     return cfg
 
@@ -246,9 +298,14 @@ def save(cfg: dict[str, Any]) -> None:
     os.makedirs(DATA_DIR, exist_ok=True)
     tmp = f"{CONFIG_PATH}.{os.getpid()}.{threading.get_ident()}.tmp"
     with _save_lock:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, CONFIG_PATH)
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, CONFIG_PATH)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+            raise
 
 
 # -- by-app profiles --------------------------------------------------------

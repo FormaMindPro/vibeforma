@@ -1,7 +1,9 @@
 """Always-visible update check in the settings header.
 
-The header carries the running version and a check button; the result of the
-last check is a slim row directly under the header, above the search field.
+The header carries a check button; the result of the last check is a slim row
+directly under the header, above the search field. A "latest version" answer
+stays on ``status`` for callers and tests but shows no row, so the compact
+header gives no space to a banner.
 The control only reads ``svc.update_check_state``/``svc.update_check_tag``
 and calls the service's three update methods, so a live Tk test can drive it
 with a fake service without importing ``settings_window`` (that module loads

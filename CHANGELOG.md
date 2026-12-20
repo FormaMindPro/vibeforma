@@ -1,3 +1,43 @@
+## 0.7.3 — 2026-12-20
+
+### Fixed
+- **A failed GigaAM download now reports an error (`app/model_store.py`,
+  `app/vibeforma/settings_ops.py`).** Network failures are raised as a named
+  download failure and the settings window gets a message instead of an
+  endless "downloading" state; every request carries a 60 s timeout
+  (`app/gigaam/__init__.py` as well).
+- **Signal watcher survives a failing callback (`app/vibeforma/app.py`).**
+  `--toggle`, `--cancel` and "show panel" keep working after one error.
+- **Screenshot clean-up only removes its own files (`app/annotate.py`).** A
+  custom capture folder keeps unrelated PNG images.
+- **Settings status lines always resolve (`app/settings_window.py`,
+  `app/meetings_ui.py`).** The external ASR check, the OpenCode check, the
+  output preview and meeting notes no longer stay on "working" after an error.
+- **A damaged `config.json` is no longer lost (`app/config.py`).** An
+  unreadable file is copied to `config.json.corrupt` before defaults replace
+  it, wrongly typed numeric or boolean values fall back per key, and a failed
+  save leaves no temporary file.
+- **Multi-format file jobs write all or nothing (`app/file_jobs.py`).** A
+  refused overwrite is detected before the first file is written; shutdown
+  removes upload copies after the worker released them.
+- **Hotkeys (`app/onboarding.py`, `app/settings_window.py`).** A bare
+  printable key (or Shift plus a letter) is refused as a global hotkey,
+  common editing shortcuts show the conflict warning, and the screenshot
+  hotkey is validated and must differ from the dictation hotkey.
+- **"Format this as a prompt" reaches the prompt template
+  (`app/opencode_client.py`, `app/commands_ui.py`, locales).** The phrase is a
+  documented direct prompt trigger in English and Russian.
+- **Private user32 prototypes (`app/annotate.py`, `app/winfx.py`,
+  `app/insert.py`).** Each module owns its own `user32` handle, so function
+  signatures set by one module cannot break another.
+- **Smaller fixes.** Turning history off asks before deleting it; a cut-short
+  HTTP upload is refused; the MCP server echoes a supported protocol version;
+  meeting summaries sample the whole transcript; the tray marks one input
+  device; the HUD no longer says "the mic does not hear you" on a system
+  recording and rate-limits repeated refresh errors; the update-release parser
+  tolerates a null asset list; images are closed after loading; unused
+  `wget` helpers were removed.
+
 ## 0.7.2 — 2026-12-20
 
 ### Added

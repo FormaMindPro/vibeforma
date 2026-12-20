@@ -39,8 +39,8 @@ def _draw_icon(color_hex: str) -> Image.Image:
 
 def _load_icon() -> Image.Image:
     try:
-        return Image.open(_ASSET_ICON).convert("RGBA").resize(
-            (64, 64), Image.LANCZOS)
+        with Image.open(_ASSET_ICON) as src:
+            return src.convert("RGBA").resize((64, 64), Image.LANCZOS)
     except Exception:  # noqa: BLE001 - the tray must survive a failing backend
         return _draw_icon(STATE_COLORS["idle"])
 

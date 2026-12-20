@@ -32,6 +32,7 @@ import meetings
 from config import VERSION
 
 PROTOCOL_VERSION = "2024-11-05"
+SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 SERVER_NAME = "vibeforma"
 TOKEN_HEADER = "X-VibeForma-Token"  # noqa: S105 - a header name
 DEFAULT_TIMEOUT_S = 3600
@@ -1044,8 +1045,12 @@ class McpServer:
         notification = "id" not in message
         try:
             if method == "initialize":
+                params = message.get("params")
+                asked = (params.get("protocolVersion")
+                         if isinstance(params, dict) else None)
                 return _result(message_id, {
-                    "protocolVersion": PROTOCOL_VERSION,
+                    "protocolVersion": (asked if asked in SUPPORTED_PROTOCOL_VERSIONS
+                                        else PROTOCOL_VERSION),
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": SERVER_NAME, "version": VERSION},
                 })

@@ -1140,7 +1140,7 @@ def test_pipe_client_without_a_service_reports_unavailable():
 def test_config_has_file_mode_limits_and_version():
     import config
 
-    assert config.VERSION == "0.7.2"
+    assert config.VERSION == "0.7.3"
     for key in ("file_roots", "file_max_mb", "file_max_s", "file_max_sync_s",
                 "job_keep_s", "file_word_timestamps"):
         assert key in config.DEFAULTS
@@ -2593,3 +2593,21 @@ def test_gigaam_only_cli_refusal_exits_one_and_names_the_cause():
     assert code == 1
     assert "neither a Whisper model nor a GigaAM checkpoint is installed" in err.getvalue()
     assert "the model is loading" not in err.getvalue()
+
+
+def test_refused_overwrite_leaves_no_half_written_set(tmp_path):
+    """One blocked format stops the whole job before any file is written (F-28)."""
+    source = tmp_path / "clip.wav"
+    source.write_bytes(b"RIFF")
+    existing = tmp_path / "clip.srt"
+    existing.write_text("mine", encoding="utf-8")
+    queue = _jobs()
+    try:
+        job = queue.submit(str(source), formats=["txt", "srt"])
+        assert _wait(job) == "error"
+        assert "already exists" in (job.error or "")
+        assert not (tmp_path / "clip.txt").exists()
+        assert existing.read_text(encoding="utf-8") == "mine"
+        assert job.outputs == []
+    finally:
+        queue.shutdown()

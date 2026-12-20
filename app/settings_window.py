@@ -3504,9 +3504,12 @@ class SettingsWindow:
         self._set_ext_asr_status(self.tr("settings.checking"), DIM)
 
         def worker():
-            status = external_asr.probe_server(url, token=token)
-            text, color = self._format_ext_asr_status(status)
-            with contextlib.suppress(tk.TclError):
+            try:
+                status = external_asr.probe_server(url, token=token)
+                text, color = self._format_ext_asr_status(status)
+            except Exception as exc:  # noqa: BLE001 - the status line must always resolve
+                text, color = str(exc) or "error", "#F2A6A6"
+            with contextlib.suppress(tk.TclError, RuntimeError):
                 self.win.after(0, lambda: self._set_ext_asr_status(text, color))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -3585,7 +3588,10 @@ class SettingsWindow:
                 self._refresh_language_models()
 
         def worker():
-            status = external_asr.probe_server(url, token=token)
+            try:
+                status = external_asr.probe_server(url, token=token)
+            except Exception as exc:  # noqa: BLE001 - the check must always finish
+                status = external_asr.ExternalASRStatus(ok=False, error=str(exc))
             with contextlib.suppress(tk.TclError, RuntimeError):
                 self.win.after(0, lambda: finish(status))
 
@@ -3596,21 +3602,25 @@ class SettingsWindow:
         state_dir = str(self.cfg.get("opencode_state_dir") or "")
 
         def worker():
-            svc = opencode_client.discover_service(state_dir=state_dir)
-            if svc is None:
+            try:
+                svc = opencode_client.discover_service(state_dir=state_dir)
+                if svc is None:
+                    text = self.tr("settings.opencode_not_running")
+                    color = "#F2A6A6"
+                else:
+                    try:
+                        default = opencode_client.default_model(svc)
+                        model_id = default.id if default is not None else "default"
+                    except opencode_client.OpenCodeError:
+                        model_id = "?"
+                    text = self.tr("settings.opencode_ok",
+                                   version=svc.version or "?",
+                                   model=model_id)
+                    color = "#9FE0A8"
+            except Exception:  # noqa: BLE001 - the status line must always resolve
                 text = self.tr("settings.opencode_not_running")
                 color = "#F2A6A6"
-            else:
-                try:
-                    default = opencode_client.default_model(svc)
-                    model_id = default.id if default is not None else "default"
-                except opencode_client.OpenCodeError:
-                    model_id = "?"
-                text = self.tr("settings.opencode_ok",
-                               version=svc.version or "?",
-                               model=model_id)
-                color = "#9FE0A8"
-            with contextlib.suppress(tk.TclError):
+            with contextlib.suppress(tk.TclError, RuntimeError):
                 self.win.after(0, lambda: self._set_opencode_status(text, color))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -4136,34 +4146,44 @@ class SettingsWindow:
         def _worker():
             text = raw
             stages = []
-            text, hits = dictionary.apply(text, self.cfg.get("dictionary") or [])
-            if hits:
-                stages.append(f"dictionary({hits})")
-            text, hits = textrules.apply(text, self.cfg)
-            if hits:
-                stages.append(f"rules({hits})")
-            text, hits = snippets.apply(text, self.cfg.get("snippets") or [])
-            if hits:
-                stages.append(f"snippets({hits})")
-            text, hits = textclean.apply(text, self.cfg)
-            if hits:
-                stages.append(f"cleanup({hits})")
-            if tmp_cfg.get("opencode_enabled"):
-                text, changed = opencode_client.rewrite_dictation(text, tmp_cfg)
-                if changed:
-                    stages.append("opencode")
-            stage_line = (
-                self.tr("settings.output_preview_stages", stages=" -> ".join(stages))
-                if stages
-                else self.tr("settings.output_preview_none")
-            )
-            display = f"{text}\n{stage_line}"
+            failed = ""
+            try:
+                text, hits = dictionary.apply(text, self.cfg.get("dictionary") or [])
+                if hits:
+                    stages.append(f"dictionary({hits})")
+                text, hits = textrules.apply(text, self.cfg)
+                if hits:
+                    stages.append(f"rules({hits})")
+                text, hits = snippets.apply(text, self.cfg.get("snippets") or [])
+                if hits:
+                    stages.append(f"snippets({hits})")
+                text, hits = textclean.apply(text, self.cfg)
+                if hits:
+                    stages.append(f"cleanup({hits})")
+                if tmp_cfg.get("opencode_enabled"):
+                    text, changed = opencode_client.rewrite_dictation(text, tmp_cfg)
+                    if changed:
+                        stages.append("opencode")
+            except Exception as exc:  # noqa: BLE001 - a bad rule must not freeze the preview
+                failed = str(exc) or exc.__class__.__name__
+            if failed:
+                display = failed
+                stages = []
+            else:
+                stage_line = (
+                    self.tr("settings.output_preview_stages", stages=" -> ".join(stages))
+                    if stages
+                    else self.tr("settings.output_preview_none")
+                )
+                display = f"{text}\n{stage_line}"
 
             def _apply():
                 with contextlib.suppress(tk.TclError):
                     if self.win.winfo_exists():
                         self.output_preview_lbl.configure(
-                            text=display, fg="#9FE0A8" if stages else DIM)
+                            text=display,
+                            fg="#F2A6A6" if failed else (
+                                "#9FE0A8" if stages else DIM))
 
             with contextlib.suppress(tk.TclError, RuntimeError):
                 self.win.after(0, _apply)
@@ -5268,7 +5288,24 @@ class SettingsWindow:
                 c["opencode_voice_rewrite"] = bool(self.v_opencode_voice_rw.get())
                 c["opencode_style_file"] = self.v_opencode_style_file.get().strip()
         if hasattr(self, "v_annotate_hotkey"):
-            c["annotate_hotkey"] = self.v_annotate_hotkey.get().strip()
+            ann_combo = self.v_annotate_hotkey.get().strip()
+            if ann_combo:
+                ann_ok, ann_code, _ann_warn = onboarding.validate_hotkey(ann_combo)
+                from tkinter import messagebox
+                if not ann_ok:
+                    messagebox.showwarning(
+                        self.tr("settings.annotate_hotkey"),
+                        self.tr("onboarding.hotkey_" + ann_code),
+                        parent=self.win)
+                    return
+                if (onboarding.normalize_hotkey(ann_combo)
+                        == onboarding.normalize_hotkey(hotkey)):
+                    messagebox.showwarning(
+                        self.tr("settings.annotate_hotkey"),
+                        self.tr("settings.hotkey_same_as_dictation"),
+                        parent=self.win)
+                    return
+            c["annotate_hotkey"] = ann_combo
             c["annotate_use_opencode_vision"] = bool(self.v_annotate_vision.get())
             c["annotate_dir"] = self.v_annotate_dir.get().strip()
             if hasattr(self, "v_annotate_output"):
@@ -5299,6 +5336,16 @@ class SettingsWindow:
                 tf_timeout = int(DEFAULTS["transform_timeout_s"])
             c["transform_timeout_s"] = max(1, min(30, tf_timeout))
         c["update_check"] = bool(self.v_upd.get())
+        if old_history and not c["history"]:
+            # Turning the history off forgets what was stored locally: ask
+            # before the data goes, and keep the box ticked on a refusal.
+            from tkinter import messagebox
+            if not messagebox.askyesno(
+                    self.tr("settings.history"),
+                    self.tr("settings.history_off_confirm"),
+                    parent=self.win):
+                self.v_history.set(True)
+                return
         c["update_interval_h"] = int(self.v_upd_h.get())
         c["auto_update"] = "auto" if self.v_upd_auto.get() else "notify"
         new_model = self.v_model.get()

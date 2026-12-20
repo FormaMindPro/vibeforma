@@ -299,3 +299,19 @@ def test_list_visible_windows_shape_and_non_windows_fallback(
     monkeypatch.setattr(annotate.sys, "platform", "linux")
     assert annotate.list_visible_windows() == []
 
+
+
+def test_prune_never_touches_foreign_pngs(tmp_path: Path) -> None:
+    """A user-chosen folder keeps its own images; only app captures go (F-22)."""
+    img = Image.new("RGB", (16, 16), (1, 2, 3))
+    own = [annotate.save_capture(img, str(tmp_path), max_files=0,
+                                 now=1700000000.0 + i * 10) for i in range(3)]
+    for i, p in enumerate(own):
+        os.utime(p, (1700000000.0 + i * 10, 1700000000.0 + i * 10))
+    foreign = tmp_path / "holiday.png"
+    img.save(foreign)
+    os.utime(foreign, (1500000000.0, 1500000000.0))
+    removed = annotate.prune_old_captures(
+        str(tmp_path), max_files=1, max_age_days=1, now=1800000000.0)
+    assert removed == 3
+    assert foreign.exists()

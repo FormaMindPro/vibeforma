@@ -79,7 +79,7 @@ def _download_file(
     for attempt in range(1, retries + 1):
         try:
             with (
-                urllib.request.urlopen(file_url) as source,
+                urllib.request.urlopen(file_url, timeout=60) as source,
                 open(file_path, "wb") as output,
             ):
                 with tqdm(

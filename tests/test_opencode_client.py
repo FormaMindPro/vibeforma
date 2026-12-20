@@ -631,8 +631,8 @@ def test_voice_trigger_language_parity() -> None:
         opencode_client.VOICE_REWRITE_TRIGGERS_RU
         + opencode_client.VOICE_REWRITE_TRIGGERS_EN
     )
-    assert len(opencode_client.VOICE_PROMPT_TRIGGERS_RU) == 6
-    assert len(opencode_client.VOICE_PROMPT_TRIGGERS_EN) == 6
+    assert len(opencode_client.VOICE_PROMPT_TRIGGERS_RU) == 7
+    assert len(opencode_client.VOICE_PROMPT_TRIGGERS_EN) == 7
     assert opencode_client.VOICE_PROMPT_TRIGGERS == (
         opencode_client.VOICE_PROMPT_TRIGGERS_RU
         + opencode_client.VOICE_PROMPT_TRIGGERS_EN
@@ -649,10 +649,10 @@ def test_locale_presets_and_triggers_match_runtime() -> None:
     assert tuple(ru[f"commands.oc_base_{i}"] for i in range(1, 5)) == (
         opencode_client.VOICE_REWRITE_TRIGGERS_RU
     )
-    assert tuple(en[f"commands.oc_prompt_{i}"] for i in range(1, 7)) == (
+    assert tuple(en[f"commands.oc_prompt_{i}"] for i in range(1, 8)) == (
         opencode_client.VOICE_PROMPT_TRIGGERS_EN
     )
-    assert tuple(ru[f"commands.oc_prompt_{i}"] for i in range(1, 7)) == (
+    assert tuple(ru[f"commands.oc_prompt_{i}"] for i in range(1, 8)) == (
         opencode_client.VOICE_PROMPT_TRIGGERS_RU
     )
     for i in range(1, 7):
@@ -800,3 +800,12 @@ def test_rewrite_dictation_short_phrase_with_direct_prompt_trigger(tmp_path: Pat
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_first_preset_uses_the_prompt_template() -> None:
+    """The documented prompt preset reaches the prompt template (F-38)."""
+    for text in ("Hello team. Format this as a prompt for an agent",
+                 "Hello team. " + "\u041e\u0444\u043e\u0440\u043c\u0438 \u044d\u0442\u043e \u043a\u0430\u043a \u043f\u0440\u043e\u043c\u043f\u0442 \u0434\u043b\u044f \u0430\u0433\u0435\u043d\u0442\u0430"):
+        result = opencode_client.split_voice_rewrite(text)
+        assert result is not None
+        assert result[1].startswith(opencode_client.AGENT_PROMPT_INSTRUCTION)

@@ -38,7 +38,7 @@ if sys.platform == "win32":
 
     _ctypes = _ctypes_mod
     _wintypes = _wintypes_mod
-    _USER32 = _ctypes.windll.user32
+    _USER32 = _ctypes.WinDLL("user32")
     _KERNEL32 = _ctypes.windll.kernel32
     _KERNEL32.GlobalAlloc.argtypes = [_ctypes.c_uint, _ctypes.c_size_t]
     _KERNEL32.GlobalAlloc.restype = _ctypes.c_void_p

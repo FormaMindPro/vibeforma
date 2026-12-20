@@ -47,7 +47,7 @@ def dpi_factor(win) -> float:
 
 
 if sys.platform == "win32":
-    _user32 = ctypes.windll.user32
+    _user32 = ctypes.WinDLL("user32")
     _dwmapi = ctypes.windll.dwmapi
     _gdi32 = ctypes.windll.gdi32
     _user32.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint]

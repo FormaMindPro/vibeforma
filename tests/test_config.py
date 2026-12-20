@@ -195,3 +195,41 @@ def test_app_profile_preserves_and_validates_opencode_fields():
     assert profiles[0]["opencode_style_file"] == "C:\\style.md"
     assert "opencode_enabled" not in profiles[1]
     assert "opencode_mode" not in profiles[1]
+
+
+def test_unparsable_config_is_copied_before_defaults_replace_it(config_path):
+    """A syntax error must not silently erase the user's settings (F-15)."""
+    config_path.write_text('{"http_token": "secret", ', encoding="utf-8")
+
+    assert config.load() == config.DEFAULTS
+
+    backup = Path(str(config_path) + ".corrupt")
+    assert backup.read_text(encoding="utf-8") == '{"http_token": "secret", '
+
+
+def test_load_repairs_wrongly_typed_numbers_and_flags(config_path):
+    """A damaged value falls back per key, so the window can still open (F-39)."""
+    config_path.write_text(json.dumps({
+        "silence_ms": "abc", "max_record_s": "90", "hook_timeout_s": None,
+        "auto_stop": "false", "beep_on": 3, "language": "ru"}),
+        encoding="utf-8")
+
+    cfg = config.load()
+
+    assert cfg["silence_ms"] == config.DEFAULTS["silence_ms"]
+    assert cfg["max_record_s"] == 90
+    assert cfg["hook_timeout_s"] == config.DEFAULTS["hook_timeout_s"]
+    assert cfg["auto_stop"] is False
+    assert cfg["beep_on"] == config.DEFAULTS["beep_on"]
+    assert cfg["language"] == "ru"
+
+
+def test_failed_save_removes_its_temp_file(config_path):
+    """A value json cannot write leaves no .tmp behind (F-16)."""
+    with pytest.raises(TypeError):
+        config.save({"bad": object()})
+
+    leftovers = [p.name for p in config_path.parent.iterdir()
+                 if p.name.endswith(".tmp")]
+    assert leftovers == []
+    assert not config_path.exists()

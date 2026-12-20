@@ -110,7 +110,15 @@ class HistoryActions(ServiceHost):
         current = str(self.cfg.get("input_device") or "").strip().lower()
         if not current:
             return False
-        return name.lower().find(current) >= 0
+        lowered = name.lower()
+        if lowered == current:
+            return True
+        # A saved fragment ("usb") may name a device by substring, but never
+        # when another listed device matches the saved text exactly.
+        names = [str(other).lower() for other in self.input_device_names()]
+        if current in names:
+            return False
+        return current in lowered
 
     def set_device_by_name(self, name: str) -> None:
         if self.state == STATE_RECORDING:

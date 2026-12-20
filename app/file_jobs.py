@@ -734,12 +734,17 @@ class FileJobs:
     def shutdown(self) -> None:
         self._closed = True
         self._wake.set()
-        for job in list(self._jobs.values()):
-            if job.state in (QUEUED, RUNNING, PAUSED):
-                job.state = CANCELLED
-                # Queue over, job terminal: the upload copy goes with it.
-                self._discard_temp(job)
+        cancelled = []
+        with self._lock:
+            for job in list(self._jobs.values()):
+                if job.state in (QUEUED, RUNNING, PAUSED):
+                    job.state = CANCELLED
+                    cancelled.append(job)
         self._worker.join(timeout=2)
+        # Queue over, jobs terminal: the upload copies go with them, after the
+        # worker released the file it was decoding.
+        for job in cancelled:
+            self._discard_temp(job)
 
     # -- internals ------------------------------------------------------
     def _emit(self, job: FileJob) -> None:
@@ -908,7 +913,7 @@ class FileJobs:
         while not self._closed:
             job = self._next_job()
             if job is None:
-                self._wake.wait(0.1)
+                self._wake.wait(0.25)
                 self._wake.clear()
                 continue
             try:
@@ -1046,33 +1051,42 @@ class FileJobs:
                 "model": job.engine_model or job.model
                 or self.cfg.get("model") or "",
                 "duration": job.duration}
+        # Destinations are resolved and checked first, without the lock.
+        plan: list[tuple[Path, Path, str]] = []
+        for fmt in job.formats:
+            target = default_out_path(job.source, fmt, job.out)
+            if job.batch_id and job.out:
+                base = job.out
+            elif job.out:
+                base = (job.out if os.path.isdir(job.out)
+                        else (os.path.dirname(job.out) or "."))
+            else:
+                base = os.path.dirname(job.source)
+            base_path = Path(base).resolve()
+            safe_name = Path(target).name
+            if not safe_name or safe_name in (".", ".."):
+                raise FilePathError(f"bad output name: {target}")
+            destination = (base_path / safe_name).resolve()
+            if not destination.is_relative_to(base_path):
+                raise FilePathError(
+                    f"refusing to write outside the output folder: {target}")
+            plan.append((base_path, destination, fmt))
         # One atomic phase: a cancel either gets in before it starts (no file
-        # is created) or waits for it to end (the full set is written).
+        # is created) or waits for it to end (the full set is written). Every
+        # destination is checked before the first byte is written, so a
+        # refused overwrite never leaves half of a multi-format set behind.
         with self._lock:
             if job.state in TERMINAL:
                 return
-            for fmt in job.formats:
-                target = default_out_path(job.source, fmt, job.out)
-                if job.batch_id and job.out:
-                    base = job.out
-                elif job.out:
-                    base = (job.out if os.path.isdir(job.out)
-                            else (os.path.dirname(job.out) or "."))
-                else:
-                    base = os.path.dirname(job.source)
-                base_path = Path(base).resolve()
-                safe_name = Path(target).name
-                if not safe_name or safe_name in (".", ".."):
-                    raise FilePathError(f"bad output name: {target}")
-                destination = (base_path / safe_name).resolve()
-                if not destination.is_relative_to(base_path):
-                    raise FilePathError(
-                        f"refusing to write outside the output folder: {target}")
-                if destination.exists() and not job.force:
-                    raise FileExistsError(
-                        f"{destination} already exists; pass --force to overwrite")
+            if not job.force:
+                for _base, destination, _fmt in plan:
+                    if destination.exists():
+                        raise FileExistsError(
+                            f"{destination} already exists; pass --force to overwrite")
+            for base_path, destination, fmt in plan:
                 body = transcript.render(job.segments, fmt, meta)
                 base_path.mkdir(parents=True, exist_ok=True)
-                with destination.open("w", encoding="utf-8", newline="\n") as handle:
+                mode = "w" if job.force else "x"
+                with destination.open(mode, encoding="utf-8", newline="\n") as handle:
                     handle.write(body)
                 job.outputs.append(str(destination))

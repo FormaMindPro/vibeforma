@@ -473,8 +473,8 @@ def build_meetings_tab(parent: Any, svc: Any, cfg: dict[str, Any], tr: Any, px: 
                     else local
                 )
                 meeting_notes.save_notes(rec.folder, notes)
-            except OSError as exc:
-                err_msg = str(exc)
+            except Exception as exc:  # noqa: BLE001 - the working line must always resolve
+                err_msg = str(exc) or exc.__class__.__name__
 
             def _done() -> None:
                 if not state["alive"]:

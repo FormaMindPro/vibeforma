@@ -782,6 +782,14 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                     os.remove(path)
                 self._json(500, {"ok": False, "error": str(e)})
                 return None
+            if remaining > 0:
+                # The client left before the declared length arrived: a cut
+                # upload is refused, never transcribed as if it were whole.
+                with contextlib.suppress(OSError):
+                    os.remove(path)
+                self._json(400, {"ok": False,
+                                 "error": "request body was cut short"})
+                return None
             return path
 
         def _engines_payload(self) -> dict[str, Any]:

@@ -207,6 +207,22 @@ def load_notes(folder: str) -> MeetingNotes | None:
     )
 
 
+SUMMARY_MAX_SEGMENTS = 200
+
+
+def _sample_segments(segments: Any, limit: int) -> list[Any]:
+    """At most ``limit`` segments spread over the whole meeting.
+
+    The summary has to describe the end of a long meeting as well as its
+    start, so a long transcript is thinned evenly, keeping order.
+    """
+    items = list(segments)
+    if len(items) <= limit:
+        return items
+    step = len(items) / float(limit)
+    return [items[int(i * step)] for i in range(limit)]
+
+
 def summarize_with_opencode(
     meeting: meetings.MeetingRecord,
     cfg: dict[str, Any],
@@ -219,7 +235,7 @@ def summarize_with_opencode(
         return base
     transcript_lines = [
         f"[{meetings.format_clock(s.start_s)}] {s.speaker}: {s.text}"
-        for s in meeting.segments[:200]
+        for s in _sample_segments(meeting.segments, SUMMARY_MAX_SEGMENTS)
     ]
     prompt = (
         "Summarize the following meeting transcript in its original language. "
@@ -241,7 +257,8 @@ def summarize_with_opencode(
             timeout_s=float(cfg.get("opencode_timeout_s", 8) or 8),
         )
         parsed = json.loads(raw.strip())
-    except (opencode_client.OpenCodeError, TimeoutError, ValueError, json.JSONDecodeError):
+    except (opencode_client.OpenCodeError, TimeoutError, TypeError, ValueError,
+            json.JSONDecodeError):
         return base
     if not isinstance(parsed, dict):
         return base

@@ -560,3 +560,19 @@ def test_onboarding_source_is_ascii_and_gui_free_at_import():
             top_imports.add(node.module.split(".")[0])
     for forbidden in ("tkinter", "pynput", "help_links", "PIL", "webbrowser"):
         assert forbidden not in top_imports
+
+
+@pytest.mark.parametrize("combo", ["a", "space", "enter", "shift+a", "f25"])
+def test_validate_hotkey_refuses_keys_that_fire_while_typing(combo):
+    """A bare printable key as a global hotkey would hijack typing (F-36)."""
+    assert onboarding.validate_hotkey(combo) == (False, "needs_modifier", "")
+
+
+@pytest.mark.parametrize("combo", ["f9", "pause", "ctrl+shift+f", "alt+space"])
+def test_validate_hotkey_accepts_safe_combos(combo):
+    ok, code, _warning = onboarding.validate_hotkey(combo)
+    assert (ok, code) == (True, "ok")
+
+
+def test_validate_hotkey_warns_on_editing_shortcuts():
+    assert onboarding.validate_hotkey("ctrl+c") == (True, "ok", "conflict")

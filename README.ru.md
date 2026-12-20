@@ -39,7 +39,7 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 <p align="center">
   <sub>Нажмите <code>Ctrl+Alt+Space</code> в любом приложении, говорите и сделайте паузу — готовый текст встанет на место курсора.<br>
-  <a href="https://vibeforma.pro/ru/"><strong>Открыть vibeforma.pro/ru →</strong></a> &nbsp;·&nbsp; <a href="#что-нового-в-v070"><strong>Что нового в v0.7.0 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-против-hex-anomalycohex--и-альтернатив"><strong>Сравнение с Hex →</strong></a></sub>
+  <a href="https://vibeforma.pro/ru/"><strong>Открыть vibeforma.pro/ru →</strong></a> &nbsp;·&nbsp; <a href="#что-нового-в-v073"><strong>Что нового в v0.7.3 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-против-hex-anomalycohex--и-альтернатив"><strong>Сравнение с Hex →</strong></a></sub>
 </p>
 
 ---
@@ -54,9 +54,17 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 ---
 
-## Что нового в v0.7.0
+## Что нового в v0.7.3
 
-`v0.7.0` делает VibeForma удобнее для автоматизации, навигации и ежедневной работы на Windows:
+`v0.7.3` укрепляет линейку 0.7 поверх тёмных настроек, живой телеметрии системы, переключения движков в один клик и перетаскиваемого редактора скриншотов (v0.7.1 и v0.7.2):
+
+- **Больше никаких тихих зависаний.** Сбой скачивания модели, «зависшее» зеркало, ошибка проверки статуса или повреждённый `config.json` теперь заканчиваются понятным сообщением (нечитаемый конфиг сначала копируется в `config.json.corrupt`).
+- **Безопаснее по умолчанию.** Одиночная клавиша больше не может быть глобальной горячей клавишей, очистка скриншотов трогает только свои файлы, отключение истории спрашивает подтверждение, а файловые задания с несколькими форматами пишут все файлы или ни одного.
+- **Голосовые команды синхронны со справкой.** «Оформи это как промпт» / "Format this as a prompt" — документированный прямой триггер промпта, а справка перечисляет ровно то, что распознаётся на каждом языке.
+
+**Появилось в v0.7.0:**
+
+`v0.7.0` сделал VibeForma удобнее для автоматизации, навигации и ежедневной работы на Windows:
 
 - **Единый CLI (`app/vibeforma.cmd`).** Один запускатель поддерживает `--start`, `--stop` и `meetings list|show|chapters|search|export|start|pause|resume|stop|status` наряду с существующими флагами канала и транскрибации файлов.
 - **Свои фильтры текста `stdin -> stdout`.** Подключайте любую локальную команду глобально или в профиле приложения с переменными `VF_PROCESS`, `VF_WINDOW`, `VF_LANG` и `VF_ENGINE` и безопасным возвратом исходного текста при ошибке.
@@ -88,7 +96,7 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 ---
 
-## Интерфейс v0.7.0 вживую
+## Интерфейс v0.7.3 вживую
 
 <table>
   <tr>
@@ -119,7 +127,7 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
   <img src="docs/vibeforma-vs-hex.jpg" alt="VibeForma и Hex — два локальных голосовых инструмента, связанных через OpenCode" width="100%">
 </p>
 
-| Возможность | VibeForma (v0.7.0) | Hex (`anomalyco/hex`) |
+| Возможность | VibeForma (v0.7.3) | Hex (`anomalyco/hex`) |
 | --- | --- | --- |
 | **Язык / рантайм** | Python 3.10–3.14 (`.venv`, исходный код, Tk UI) | Нативный Rust (без Electron) |
 | **Платформы** | Windows 10/11 (x64, ARM64) | macOS, Windows, Linux |
@@ -272,7 +280,7 @@ run.cmd --doctor
 ## Структура репозитория
 
 <details>
-<summary><strong>Файлы и модули (v0.7.0)</strong></summary>
+<summary><strong>Файлы и модули (v0.7.3)</strong></summary>
 
 ```text
 app/

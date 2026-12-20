@@ -231,8 +231,8 @@ def file_context_tail(text: str, limit: int | None = None) -> str:
 def _file_prompt(base: str | None, tail: str) -> str | None:
     """A block's initial prompt: the base hint, then the previous block's tail.
 
-    The tail goes last on purpose — faster-whisper truncates the prompt from
-    the start, so the words nearest the audio are the ones that survive — and
+    The tail goes last on purpose - faster-whisper truncates the prompt from
+    the start, so the words nearest the audio are the ones that survive - and
     the join is at most two parts, so the prompt never grows with the number
     of blocks. An empty tail returns the base unchanged.
     """
@@ -583,7 +583,7 @@ def _replace_folder(source: str, target: str, log) -> None:
 def _resolve_model(name, log):
     """Path or repo id to load: a configured folder first, then models/<name>
     inside the service folder, the shared HF cache second, a fresh download
-    into models/<name> last — the installation stays self-contained.
+    into models/<name> last - the installation stays self-contained.
 
     A folder is never turned into a repo id and never downloaded: the folder
     is validated here, and a missing or broken ``model.bin`` raises
@@ -1323,7 +1323,7 @@ class ASR:
         """Read one take again with a wider search: beam 10, temperature 0.
 
         The draft's retry pass: the model is already loaded, so
-        the take is one locked call on the live engine — no second model, no
+        the take is one locked call on the live engine - no second model, no
         download, no model switch. A single temperature means no fallback
         ladder: the reading is the best beam search at the confident setting.
         The same hallucination post-filter as the dictation pass runs, and

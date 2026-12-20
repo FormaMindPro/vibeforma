@@ -100,6 +100,7 @@ VOICE_PROMPT_TRIGGERS_RU: tuple[str, ...] = (
     "\u0432 \u0444\u043e\u0440\u043c\u0430\u0442\u0435 \u043f\u0440\u043e\u043c\u043f\u0442\u0430",
     "\u0432 \u0432\u0438\u0434\u0435 \u043f\u0440\u043e\u043c\u043f\u0442\u0430",
     "\u043a\u0430\u043a \u043f\u0440\u043e\u043c\u043f\u0442",
+    "\u043e\u0444\u043e\u0440\u043c\u0438 \u044d\u0442\u043e \u043a\u0430\u043a \u043f\u0440\u043e\u043c\u043f\u0442",
 )
 
 VOICE_PROMPT_TRIGGERS_EN: tuple[str, ...] = (
@@ -109,6 +110,7 @@ VOICE_PROMPT_TRIGGERS_EN: tuple[str, ...] = (
     "in prompt format",
     "format as a prompt",
     "as a prompt",
+    "format this as a prompt",
 )
 
 VOICE_PROMPT_TRIGGERS: tuple[str, ...] = (
@@ -839,7 +841,7 @@ def rewrite_dictation(
     app_name = str(profile.get("name") or "") if isinstance(profile, dict) else ""
     vocab: Iterable[str] = vocabulary if cfg.get("opencode_send_vocabulary", True) else ()
 
-    # Feature 2: voice-triggered one-shot rewrite ("... . Rewrite this shorter").
+    # Voice-triggered one-shot rewrite ("... . Rewrite this shorter").
     body_text = text
     voice_inst = ""
     if bool(cfg.get("opencode_voice_rewrite", True)):
@@ -849,7 +851,7 @@ def rewrite_dictation(
             if log is not None:
                 log.info("OpenCode voice rewrite command detected")
 
-    # Feature 1: short dictations skip OpenCode for instant paste unless an
+    # Short dictations skip OpenCode for instant paste unless an
     # explicit voice rewrite command was spoken.
     try:
         min_words = max(0, int(cfg.get("opencode_min_words", DEFAULT_MIN_WORDS)))
@@ -864,7 +866,7 @@ def rewrite_dictation(
             )
         return text, False
 
-    # Feature 4: optional bounded local writing-style guide file.
+    # Optional bounded local writing-style guide file.
     style_path = str(
         (profile.get("opencode_style_file") if isinstance(profile, dict) else "")
         or cfg.get("opencode_style_file")

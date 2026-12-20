@@ -956,7 +956,10 @@ class Recorder:
         """
         if gen != self._take_gen:
             return
-        self.on_partial(snapshot)
+        try:
+            self.on_partial(snapshot)
+        except Exception as e:  # noqa: BLE001 - a failed preview must not surface as a thread traceback
+            self.log.debug("Partial preview skipped: %s", e)
 
     def _check_timeouts(self):
         if self._source == "system":

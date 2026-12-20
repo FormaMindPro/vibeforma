@@ -224,6 +224,9 @@ def test_command_is_split_without_a_shell():
     # Metacharacters stay plain arguments: no shell grammar is applied.
     assert hook.split_command("echo a && echo b") == [
         "echo", "a", "&&", "echo", "b"]
+    # Balanced quotes on a flag value are stripped without touching the key.
+    assert hook.split_command('tool.exe --flag="a b" --other=\'c d\'') == [
+        "tool.exe", "--flag=a b", "--other=c d"]
 
 
 def test_hook_receives_the_text_on_stdin(tmp_path):

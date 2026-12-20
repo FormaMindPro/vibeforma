@@ -88,9 +88,10 @@ def load_brand_icon(size: int) -> Any:
     try:
         from PIL import Image, ImageTk
 
-        img = Image.open(icon_path).convert("RGBA").resize(
-            (px_size, px_size), Image.Resampling.LANCZOS
-        )
+        with Image.open(icon_path) as src:
+            img = src.convert("RGBA").resize(
+                (px_size, px_size), Image.Resampling.LANCZOS
+            )
         photo = ImageTk.PhotoImage(img)
         _BRAND_ICON_CACHE[key] = photo
         return photo
@@ -126,9 +127,10 @@ def load_brand_mark(size: int) -> Any:
             width=max(2, int(scale * 1.1)),
         )
         mark_dim = int(big * 0.86)
-        mark = Image.open(mark_path).convert("RGBA").resize(
-            (mark_dim, mark_dim), Image.Resampling.LANCZOS
-        )
+        with Image.open(mark_path) as src:
+            mark = src.convert("RGBA").resize(
+                (mark_dim, mark_dim), Image.Resampling.LANCZOS
+            )
         offset = (big - mark_dim) // 2
         tile.alpha_composite(mark, (offset, offset))
         small = tile.resize((px_size, px_size), Image.Resampling.LANCZOS)

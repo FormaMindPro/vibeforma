@@ -4,6 +4,7 @@ No network: the GigaAM stream is a stand-in urlopen serving bytes, the
 Whisper fetch is a counting runner. The tmp HF cache stands for the shared
 one, walked by the same rule the installer uses.
 """
+import contextlib
 import hashlib
 import os
 import threading
@@ -94,7 +95,7 @@ def test_gigaam_on_disk_never_redownloads(tmp_path, monkeypatch):
         with open(os.path.join(folder, name), "wb") as handle:
             handle.write(b"x")
     monkeypatch.setattr(model_store, "urlopen",
-                        lambda url: pytest.fail("reopened a ready model"))
+                        lambda url, **_kw: pytest.fail("reopened a ready model"))
     assert model_store.download(v4, root) == "already"
 
 
@@ -160,7 +161,7 @@ def test_an_old_set_beyond_the_pair_counts_for_the_total(tmp_path, hf_cache,
     put_whisper(root, "large-v3-turbo")
     put_whisper(root, "small")
     monkeypatch.setattr(model_store, "urlopen",
-                        lambda url: pytest.fail("fetched past a full pair"))
+                        lambda url, **_kw: pytest.fail("fetched past a full pair"))
     with pytest.raises(model_store.SlotTaken) as caught:
         model_store.download(model_catalog.by_id("v4_ctc"), root)
     assert caught.value.reason == "two_on_disk"
@@ -174,7 +175,7 @@ def test_a_gigaam_slot_refusal_downloads_nothing(tmp_path, hf_cache,
     root = str(tmp_path / "models")
     put_gigaam(root, "v4_rnnt")
     monkeypatch.setattr(model_store, "urlopen",
-                        lambda url: pytest.fail("opened the CDN"))
+                        lambda url, **_kw: pytest.fail("opened the CDN"))
     with pytest.raises(model_store.SlotTaken) as caught:
         model_store.download(model_catalog.by_id("v4_ctc"), root)
     assert caught.value.reason == "engine_has_model"
@@ -229,7 +230,7 @@ class FakeSource:
 
 
 def fake_urlopen(files, on_read=None):
-    def open_(url):
+    def open_(url, **_kw):
         name = url.rsplit("/", 1)[-1]
         if name not in files:
             raise AssertionError(f"unexpected URL {url}")
@@ -262,9 +263,9 @@ def test_gigaam_streams_with_progress_and_lands(tmp_path, monkeypatch):
     # URLs follow the package layout
     seen = []
 
-    def spy(url):
+    def spy(url, **_kw):
         seen.append(url)
-        return fake_urlopen(files)(url)
+        return fake_urlopen(files)(url, **_kw)
 
     monkeypatch.setattr(model_store, "urlopen", spy)
     model_store.delete(v4, root, set())
@@ -413,3 +414,41 @@ def test_roots_do_not_see_each_other(tmp_path):
     assert model_store.delete(turbo, right, set()) is False
     kept = model_files.whisper_dir(left, turbo.id)
     assert os.path.isfile(os.path.join(kept, "model.bin"))
+
+
+def test_network_failure_is_a_named_download_failure(tmp_path, monkeypatch):
+    """A dead mirror raises DownloadFailed, never a raw URLError (F-8)."""
+    import urllib.error
+
+    v4 = model_catalog.by_id("v4_rnnt")
+    root = str(tmp_path / "models")
+
+    def broken(url, **_kw):
+        raise urllib.error.URLError("no route to host")
+
+    monkeypatch.setattr(model_store, "urlopen", broken)
+    progress = {}
+    with pytest.raises(model_store.DownloadFailed) as caught:
+        model_store.download(v4, root, progress=progress)
+    assert "no route to host" in str(caught.value)
+    assert not os.path.exists(
+        os.path.join(model_files.gigaam_root(root), ".staging-v4_rnnt"))
+
+
+def test_stream_passes_a_socket_timeout(tmp_path, monkeypatch):
+    """Every request carries a timeout so a stalled mirror cannot hang (F-1)."""
+    seen = []
+    v4 = model_catalog.by_id("v4_rnnt")
+    root = str(tmp_path / "models")
+    files = {"v4_rnnt.ckpt": b"x", "v4_rnnt_raw_tokenizer.model": b"r",
+             "v4_rnnt_e2e_tokenizer.model": b"e"}
+    inner = fake_urlopen(files)
+
+    def spy(url, **kw):
+        seen.append(kw.get("timeout"))
+        return inner(url, **kw)
+
+    monkeypatch.setattr(model_store, "urlopen", spy)
+    with contextlib.suppress(model_store.DownloadFailed):
+        model_store.download(v4, root)
+    assert seen and all(t == model_store.NETWORK_TIMEOUT_S for t in seen)

@@ -17,7 +17,6 @@ from __future__ import annotations
 import contextlib
 import math
 import os
-import shlex
 import subprocess
 import sys
 import threading
@@ -53,17 +52,37 @@ def clamp_timeout(value: Any) -> float:
 def split_command(command: str) -> list[str]:
     """Split the user's command line without a shell.
 
-    posix=False keeps Windows backslashes intact; the quotes around a path
-    with spaces are removed here, since no shell is left to remove them.
+    Keeps Windows backslashes intact while keeping quoted segments together,
+    including values inside ``--flag="a b"``. Unbalanced quotes raise
+    ValueError, matching shlex.split.
     """
-    tokens = shlex.split(command or "", posix=False)
-    return [_unquote(token) for token in tokens]
-
-
-def _unquote(token: str) -> str:
-    if len(token) > 1 and token[0] == token[-1] and token[0] in ("'", '"'):
-        return token[1:-1]
-    return token
+    text = command or ""
+    tokens: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    in_token = False
+    for ch in text:
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            else:
+                buf.append(ch)
+        elif ch in ("'", '"'):
+            quote = ch
+            in_token = True
+        elif ch.isspace():
+            if in_token:
+                tokens.append("".join(buf))
+                buf.clear()
+                in_token = False
+        else:
+            buf.append(ch)
+            in_token = True
+    if quote is not None:
+        raise ValueError("No closing quotation")
+    if in_token:
+        tokens.append("".join(buf))
+    return tokens
 
 
 def _no_window_flag() -> int:

@@ -95,7 +95,7 @@ class Stats:
         return days
 
     def _write(self, days):
-        tmp = self.path + ".tmp"
+        tmp = f"{self.path}.{os.getpid()}.{threading.get_ident()}.tmp"
         try:
             folder = os.path.dirname(self.path)
             if folder:

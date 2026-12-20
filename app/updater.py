@@ -80,7 +80,7 @@ def latest_release():
     if not ver:
         return None
     assets = {str(a.get("name", "")): a.get("browser_download_url")
-              for a in data.get("assets", [])}
+              for a in (data.get("assets") or []) if isinstance(a, dict)}
     zip_name = next((name for name in assets
                      if name.startswith("VibeForma-")
                      and name.endswith(".zip")), None)

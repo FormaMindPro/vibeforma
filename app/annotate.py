@@ -34,6 +34,7 @@ DEFAULT_MAX_FILES = 50
 DEFAULT_MAX_AGE_DAYS = 7.0
 STROKE_WIDTHS: tuple[int, ...] = (2, 4, 7)
 _SAFE_PREFIX_RE = re.compile(r"[^A-Za-z0-9_-]+")
+_OWN_CAPTURE_RE = re.compile(r"^[A-Za-z0-9_-]+-\d{8}-\d{6}-\d{3}\.png$")
 
 TOOLBAR_COLORS: tuple[tuple[str, tuple[int, int, int]], ...] = (
     ("#ff3b30", (255, 59, 48)),
@@ -147,7 +148,7 @@ def list_monitors() -> list[tuple[int, int, int, int, bool]]:
             import ctypes
             from ctypes import wintypes
 
-            user32 = ctypes.windll.user32
+            user32 = ctypes.WinDLL("user32")
 
             class _RECT(ctypes.Structure):
                 _fields_ = [
@@ -236,7 +237,7 @@ def list_visible_windows(
         import ctypes
         from ctypes import wintypes
 
-        user32 = ctypes.windll.user32
+        user32 = ctypes.WinDLL("user32")
         dwmapi: Any = None
         with contextlib.suppress(OSError, AttributeError):
             dwmapi = ctypes.windll.dwmapi
@@ -590,7 +591,9 @@ def prune_old_captures(
     entries: list[tuple[float, str]] = []
     try:
         for name in os.listdir(out_dir):
-            if not name.lower().endswith(".png"):
+            if not _OWN_CAPTURE_RE.match(name):
+                # Only files this module wrote are ever pruned: the folder is
+                # user-chosen and may hold unrelated PNGs.
                 continue
             full = os.path.join(out_dir, name)
             if not os.path.isfile(full):

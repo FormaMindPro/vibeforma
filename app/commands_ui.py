@@ -82,6 +82,7 @@ _OC_PROMPT_KEYS = (
     "commands.oc_prompt_4",
     "commands.oc_prompt_5",
     "commands.oc_prompt_6",
+    "commands.oc_prompt_7",
 )
 
 
