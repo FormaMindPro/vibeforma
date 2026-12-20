@@ -1,3 +1,26 @@
+## 0.7.1 — 2026-12-20
+
+### Added
+- **Installer VoiceStudio preset & PATH option (`install_env.py`,
+  `install_system.py`, `install_steps.py`).** Added a "Use VoiceStudio (do not
+  download Whisper)" option with inline `external_asr_url` input, a user-scope
+  "Add `vibeforma` command to PATH" checkbox (`HKCU\Environment\Path`), and
+  `installer_configured` persistence across installs.
+- **`winget` hint on missing Python (`install.ps1`).** Prints the ready-to-copy
+  `winget install Python.Python.3.12` command alongside the `python.org` link
+  when Python 3.10+ is not found.
+
+### Changed
+- **Redesigned model-selection dialog & quiet console progress (`install_env.py`,
+  `install_steps.py`, `install.py`).** Dark card layout with orbital icon,
+  live download-size badges, inline `?` help link to `vibeforma.pro`, styled
+  Install/Cancel buttons, and concise `[i/N]` step progress on stdout (full
+  verbose traces stay in `install.log`).
+- **Streamlined first-run onboarding (`app/onboarding.py`).** Starts directly
+  at the microphone check when the installer already configured the setup
+  (with a back-to-language button), adding a 3-segment stepper bar, orbital
+  brand icon, dark titlebar, rounded corners, and `?` help link.
+
 ## 0.7.0 — 2026-12-20
 
 ### Added

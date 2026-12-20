@@ -48,6 +48,7 @@ def test_write_config_sets_external_asr_url(tmp_path: Path) -> None:
     cfg = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
     assert cfg["external_asr_url"] == "http://127.0.0.1:3900"
     assert cfg["model"] == ""
+    assert cfg["installer_configured"] is True
     assert "engine" not in cfg
 
     # Existing config updates external_asr_url without wiping model.
@@ -60,3 +61,12 @@ def test_write_config_sets_external_asr_url(tmp_path: Path) -> None:
     updated = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
     assert updated["external_asr_url"] == "http://127.0.0.1:3999"
     assert updated["model"] == "large-v3-turbo"
+    assert updated["installer_configured"] is True
+
+    # Upgrade with blank external_asr_url preserves the user's configured URL.
+    install_steps.write_config(
+        str(tmp_path), "large-v3-turbo", "cuda", "float16", "ru", log,
+        external_asr_url="",
+    )
+    preserved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert preserved["external_asr_url"] == "http://127.0.0.1:3999"

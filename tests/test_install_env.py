@@ -72,6 +72,8 @@ def test_placement_lines():
 def test_new_keys_parity_en_and_ru():
     for key in ("models_heading", "whisper_group", "gigaam_group",
                 "models_hint", "gigaam_line", "cpu_hint", "no_download",
+                "use_voicestudio", "voicestudio_url_label",
+                "voicestudio_url_invalid", "add_to_path", "help_url",
                 "whisper_where_gpu", "whisper_where_cpu", "gigaam_where_cpu",
                 "progress_line", "cancel_download", "download_cancelled",
                 "unknown_model", "unknown_mic", "no_space",
@@ -80,6 +82,8 @@ def test_new_keys_parity_en_and_ru():
                 "no_models_selected"):
         assert key in install_env.INSTALLER_TEXTS["en"], key
         assert key in install_env.INSTALLER_TEXTS["ru"], key
+    assert install_env.installer_text("en", "help_url") == "https://vibeforma.pro/installation/"
+    assert install_env.installer_text("ru", "help_url") == "https://vibeforma.pro/ru/installation/"
 
 
 # -- defaults ---------------------------------------------------------------
@@ -97,6 +101,8 @@ def test_default_choice_shape():
     assert choice["gigaam_model"] == "v4_rnnt"
     assert choice["language"] == ""
     assert choice["input_device"] is None  # no microphone question was asked
+    assert choice.get("external_asr_url", "") == ""
+    assert choice.get("add_to_path", False) is False
 
 
 def test_unattended_setup_returns_the_default_set(monkeypatch):
@@ -415,6 +421,8 @@ def test_tk_dialog_selects_turbo_and_v4_rnnt_on_cpu(monkeypatch):
     assert setup["gigaam_model"] == "v4_rnnt"
     # the microphone menu was not touched: nothing to overwrite later
     assert setup["input_device"] is None
+    assert setup["external_asr_url"] == ""
+    assert setup["add_to_path"] is True
     values = [value for value, _var in got["menus"]]
     assert values[:2] == ["large-v3-turbo", "v4_rnnt"]  # one per dropdown
     assert values[2] == install_env.installer_text("en", "mic_system_default")
@@ -656,3 +664,204 @@ def test_tk_progress_window_shows_progress_and_arms_cancel(monkeypatch):
     assert seen["pressed"]
     assert seen["label"] == install_env.installer_text(
         "en", "progress_line", name="v4_rnnt", done=1, total=2, percent=50)
+
+
+# -- PATH helpers, quiet log, VoiceStudio preset & help button ----------------
+
+def test_merge_path_entries_is_idempotent_and_case_insensitive():
+    import install_system
+
+    assert install_system.merge_path_entries("", r"C:\Apps\VibeForma") == (
+        r"C:\Apps\VibeForma", True)
+    assert install_system.merge_path_entries(
+        r"C:\Windows;C:\Tools\\", r"C:\Apps\VibeForma\\") == (
+        r"C:\Windows;C:\Tools\\;C:\Apps\VibeForma", True)
+    assert install_system.merge_path_entries(
+        r"C:\Windows;c:\apps\vibeforma\\", r"C:\Apps\VibeForma") == (
+        r"C:\Windows;c:\apps\vibeforma\\", False)
+    assert install_system.merge_path_entries(r"C:\Windows", "   ") == (
+        r"C:\Windows", False)
+    assert install_system.merge_path_entries("", "C:\\") == ("C:\\", True)
+
+
+def test_add_dir_to_user_path_uses_hkcu_only_and_deduplicates():
+    import install_system
+
+    class FakeWinreg:
+        HKEY_CURRENT_USER = object()
+        KEY_READ = 1
+        KEY_SET_VALUE = 2
+        REG_SZ = 1
+        REG_EXPAND_SZ = 2
+
+        def __init__(self, initial=None, fail_open=False):
+            self.store = {} if initial is None else dict(initial)
+            self.opened = []
+            self.writes = []
+            self.fail_open = fail_open
+
+        def OpenKey(self, hive, subkey, reserved, access):
+            if self.fail_open:
+                raise OSError("access denied")
+            assert hive is self.HKEY_CURRENT_USER
+            self.opened.append(subkey)
+            return self
+
+        def QueryValueEx(self, _key, name):
+            if name not in self.store:
+                raise FileNotFoundError(name)
+            return self.store[name]
+
+        def SetValueEx(self, _key, name, _reserved, reg_type, value):
+            self.store[name] = (value, reg_type)
+            self.writes.append((name, value, reg_type))
+
+        def CloseKey(self, _key):
+            pass
+
+    fake = FakeWinreg()
+    log = _Log()
+    assert install_system.add_dir_to_user_path(
+        r"C:\Users\Me\AppData\Local\VibeForma", log=log, winreg_mod=fake) is True
+    assert fake.opened == ["Environment"]
+    assert fake.store["Path"] == (
+        r"C:\Users\Me\AppData\Local\VibeForma", FakeWinreg.REG_EXPAND_SZ)
+    assert install_system.add_dir_to_user_path(
+        r"c:\users\me\appdata\local\vibeforma\\", log=log, winreg_mod=fake) is False
+    assert len(fake.writes) == 1
+
+    denied = FakeWinreg(fail_open=True)
+    assert install_system.add_dir_to_user_path(
+        r"C:\VF", log=log, winreg_mod=denied) is False
+
+
+def test_quiet_step_log_filters_verbose_lines_from_stdout(capsys):
+    import install_steps
+
+    class FileLikeLog:
+        def __init__(self):
+            self.persist = True
+            self._started = True
+            self.file_lines = []
+            self.both_lines = []
+
+        def _emit(self, message):
+            self.file_lines.append(message)
+
+        def write(self, message=""):
+            self.both_lines.append(message)
+            print(message)
+
+    raw = FileLikeLog()
+    total = install_steps.count_steps(
+        has_legacy=False, models=["small"], local_model=False,
+        add_to_path=True, selftest=False)
+    quiet = install_steps.QuietStepLog(raw, total_steps=total)
+    quiet.write("")
+    quiet.write("[step] Copy app/ into the service folder")
+    quiet.write("   $ python -m pip install -r requirements.txt")
+    quiet.write("   rc=0")
+    quiet.write("   [OK]")
+    quiet.write("   [X] simulated failure")
+    quiet.write("ERROR: boom")
+
+    out = capsys.readouterr().out
+    assert f"[1/{total}] Copy app/ into the service folder" in out
+    assert "pip install" not in out
+    assert "rc=0" not in out
+    assert "[X] simulated failure" in out
+    assert "ERROR: boom" in out
+    assert "[step] Copy app/ into the service folder" in raw.file_lines
+    assert "   $ python -m pip install -r requirements.txt" in raw.file_lines
+    assert "   rc=0" in raw.file_lines
+    assert "   [OK]" in raw.file_lines
+
+
+def test_tk_dialog_voicestudio_preset_and_help_and_path(monkeypatch):
+    tk = pytest.importorskip("tkinter")
+    opened_urls = []
+    monkeypatch.setattr(install_env.webbrowser, "open",
+                        lambda url: opened_urls.append(url) or True)
+    captured = {}
+
+    class ProbeTk(tk.Tk):
+        def __init__(self):
+            super().__init__()
+            self.withdraw()
+
+        def _widgets(self):
+            widgets = []
+            _walk_widgets(tk, self, widgets)
+            return widgets
+
+        def _texts(self):
+            out = []
+            for w in self._widgets():
+                try:
+                    t = str(w.cget("text"))
+                except tk.TclError:
+                    continue
+                if t:
+                    out.append(t)
+            return out
+
+        def mainloop(self, n=0):
+            self.update_idletasks()
+            widgets = self._widgets()
+            menus = [str(w.cget("textvariable"))
+                     for w in widgets if w.winfo_class() == "Menubutton"]
+            whisper_var, gigaam_var = menus[:2]
+            help_btn = next(w for w in widgets
+                            if w.winfo_class() == "Button"
+                            and str(w.cget("text")) == "?")
+            help_btn.invoke()
+            install_btn = next(w for w in widgets
+                               if w.winfo_class() == "Button"
+                               and str(w.cget("text")) ==
+                               install_env.installer_text("en", "install"))
+            path_chk = next(w for w in widgets
+                            if w.winfo_class() == "Checkbutton")
+            captured["path_default"] = str(self.getvar(str(path_chk.cget("variable"))))
+            vs_option = install_env.installer_text("en", "use_voicestudio")
+            no_dl = install_env.installer_text("en", "no_download")
+            self.setvar(whisper_var, vs_option)
+            self.setvar(gigaam_var, no_dl)
+            self.update_idletasks()
+            entry = next(w for w in self._widgets()
+                         if w.winfo_class() == "Entry")
+            captured["vs_default"] = entry.get()
+            captured["texts_after_vs"] = self._texts()
+            # invalid URL keeps the dialog open with a warning
+            entry.delete(0, "end")
+            entry.insert(0, "not-a-url")
+            install_btn.invoke()
+            captured["invalid_texts"] = self._texts()
+            captured["open_after_invalid"] = bool(self.winfo_exists())
+            # valid URL + GigaAM skipped is accepted without no_models_selected
+            entry.delete(0, "end")
+            entry.insert(0, "http://127.0.0.1:8000/v1")
+            install_btn.invoke()
+
+    def factory():
+        for _ in range(2):
+            try:
+                return ProbeTk()
+            except tk.TclError:
+                continue
+        pytest.skip("no display for a live Tk widget test")
+
+    monkeypatch.setattr(tk, "Tk", factory)
+    monkeypatch.setattr(install_env, "stdin_tty", lambda: True)
+    monkeypatch.setattr(install_env, "input_devices", lambda: ["Mic One"])
+    _as_english(monkeypatch)
+    setup = install_env.choose_setup(log=_Log(), device="cpu", language="en")
+
+    assert opened_urls == [install_env.installer_text("en", "help_url")]
+    assert captured["path_default"] == "1"
+    assert captured["vs_default"] == install_env.DEFAULT_VOICESTUDIO_URL
+    assert "0 GB" in captured["texts_after_vs"]
+    assert captured["open_after_invalid"] is True
+    assert install_env.installer_text("en", "voicestudio_url_invalid") in captured["invalid_texts"]
+    assert setup["models"] == []
+    assert setup["external_asr_url"] == "http://127.0.0.1:8000/v1"
+    assert setup["add_to_path"] is True

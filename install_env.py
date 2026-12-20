@@ -8,6 +8,7 @@ import shutil
 import sys
 import threading
 import time
+import webbrowser
 
 import model_store
 from model_catalog import (
@@ -38,6 +39,7 @@ from install_core import (
 )
 
 ALL_MODEL_IDS = ", ".join(entry.id for entry in LANGUAGE_MODELS)
+DEFAULT_VOICESTUDIO_URL = "http://127.0.0.1:8000/v1"
 
 
 def default_models():
@@ -49,16 +51,24 @@ def default_models():
     return [default_whisper(), default_gigaam()]
 
 
-def _choice(models, language, input_device=None):
+def _choice(models, language, input_device=None, external_asr_url=None,
+            add_to_path=None):
     """One answer shape for the dialog, the console and the flags alike.
 
     ``input_device`` stays None when no microphone question was asked (the
     unattended path and a bare --model): an existing config then keeps its
-    stored value, while "" is the explicit system default.
+    stored value, while "" is the explicit system default. Optional dialog
+    fields (``external_asr_url``, ``add_to_path``) are included when supplied
+    so the unattended default dict keeps its existing shape.
     """
-    return {"models": list(models), "model": active_whisper(models),
+    data = {"models": list(models), "model": active_whisper(models),
             "gigaam_model": active_gigaam(models), "language": language,
             "input_device": input_device}
+    if external_asr_url is not None:
+        data["external_asr_url"] = str(external_asr_url).strip()
+    if add_to_path is not None:
+        data["add_to_path"] = bool(add_to_path)
+    return data
 
 
 def supported_languages():
@@ -151,6 +161,11 @@ INSTALLER_TEXTS = {
                         'the install; "Do not download" leaves that engine '
                         'out. You can switch models later in Settings.'),
         "no_download": "Do not download",
+        "use_voicestudio": "Use VoiceStudio (do not download Whisper)",
+        "voicestudio_url_label": "VoiceStudio URL:",
+        "voicestudio_url_invalid": "enter a valid http(s) URL for VoiceStudio",
+        "add_to_path": "Add vibeforma command to PATH",
+        "help_url": "https://vibeforma.pro/installation/",
         "whisper_group": "Whisper",
         "gigaam_group": "GigaAM",
         "whisper_where_gpu": ("Recognition runs on the GPU "
@@ -209,6 +224,14 @@ INSTALLER_TEXTS = {
         "models_heading": "\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u043f\u043e \u043e\u0434\u043d\u043e\u0439 \u043c\u043e\u0434\u0435\u043b\u0438 \u043d\u0430 \u0434\u0432\u0438\u0436\u043e\u043a",
         "models_hint": ("\u0412\u044b\u0431\u0440\u0430\u043d\u043d\u0430\u044f \u043c\u043e\u0434\u0435\u043b\u044c \u0438\u0437 \u043a\u0430\u0436\u0434\u043e\u0433\u043e \u0441\u043f\u0438\u0441\u043a\u0430 \u0441\u043a\u0430\u0447\u0430\u0435\u0442\u0441\u044f \u0432\u043e \u0432\u0440\u0435\u043c\u044f \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438; \u00ab\u041d\u0435 \u0441\u043a\u0430\u0447\u0438\u0432\u0430\u0442\u044c\u00bb \u043e\u0441\u0442\u0430\u0432\u043b\u044f\u0435\u0442 \u0434\u0432\u0438\u0436\u043e\u043a \u0431\u0435\u0437 \u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0438. \u041c\u043e\u0434\u0435\u043b\u044c \u043c\u043e\u0436\u043d\u043e \u043c\u0435\u043d\u044f\u0442\u044c \u043f\u043e\u0437\u0436\u0435 \u0432 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0430\u0445."),
         "no_download": "\u041d\u0435 \u0441\u043a\u0430\u0447\u0438\u0432\u0430\u0442\u044c",
+        "use_voicestudio": ("\u0418\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u044c VoiceStudio "
+                            "(\u043d\u0435 \u0441\u043a\u0430\u0447\u0438\u0432\u0430\u0442\u044c Whisper)"),
+        "voicestudio_url_label": "URL VoiceStudio:",
+        "voicestudio_url_invalid": ("\u0443\u043a\u0430\u0436\u0438\u0442\u0435 \u043a\u043e\u0440\u0440\u0435\u043a\u0442\u043d\u044b\u0439 "
+                                    "http(s) URL \u0434\u043b\u044f VoiceStudio"),
+        "add_to_path": ("\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u043a\u043e\u043c\u0430\u043d\u0434\u0443 "
+                        "vibeforma \u0432 PATH"),
+        "help_url": "https://vibeforma.pro/ru/installation/",
         "whisper_group": "Whisper",
         "gigaam_group": "GigaAM",
         "whisper_where_gpu": ("\u0420\u0430\u0441\u043f\u043e\u0437\u043d\u0430\u0432\u0430\u043d\u0438\u0435 \u043f\u043e\u0439\u0434\u0451\u0442 \u043d\u0430 GPU "
@@ -409,95 +432,238 @@ def _console_mic(raw, names, ui, write):
     return ""
 
 
+def _load_header_icon(tk, size=28):
+    """Load the VibeForma orbital icon for the Tk header; None when unavailable."""
+    icon_path = os.path.join(APP_DIR, "assets", "icon.png")
+    if not os.path.isfile(icon_path):
+        return None
+    with contextlib.suppress(Exception):
+        from PIL import Image, ImageTk
+        img = Image.open(icon_path).convert("RGBA")
+        resample = getattr(Image, "Resampling", Image).LANCZOS
+        img = img.resize((size, size), resample)
+        return ImageTk.PhotoImage(img)
+    with contextlib.suppress(Exception):
+        photo = tk.PhotoImage(file=icon_path)
+        width = int(photo.width())
+        if width > size:
+            factor = max(1, round(width / size))
+            photo = photo.subsample(factor, factor)
+        return photo
+    return None
+
+
+def _size_badge_text(value, no_download, use_voicestudio=""):
+    """Concise download size label for an engine dropdown selection."""
+    if value in (no_download, use_voicestudio):
+        return "0 GB"
+    entry = by_id(value)
+    if entry is None:
+        return "0 GB"
+    return f"~{entry.gb:.1f} GB"
+
+
+def _bind_hover(widget, normal_bg, hover_bg):
+    """Swap background cleanly on pointer enter/leave."""
+    with contextlib.suppress(Exception):
+        widget.bind("<Enter>", lambda _e: widget.configure(bg=hover_bg))
+        widget.bind("<Leave>", lambda _e: widget.configure(bg=normal_bg))
+
+
+def _style_option_menu(menu):
+    """Apply consistent dark pill styling to a Tk OptionMenu."""
+    menu.configure(font=("Segoe UI", 9), bg="#252B36", fg="#E6E9EF",
+                   activebackground="#2F3746", activeforeground="#FFFFFF",
+                   highlightthickness=1, highlightbackground="#343C4D",
+                   relief="flat", bd=0, cursor="hand2")
+    with contextlib.suppress(Exception):
+        menu["menu"].configure(font=("Segoe UI", 9), bg="#1D2129",
+                               fg="#E6E9EF", activebackground="#2E86DE",
+                               activeforeground="#FFFFFF", bd=0)
+
+
+def _make_card(tk, parent, pady=(8, 0)):
+    """Sleek dark card container with subtle border."""
+    card = tk.Frame(parent, bg="#1D2129", highlightbackground="#2B313E",
+                    highlightcolor="#2B313E", highlightthickness=1, bd=0)
+    card.pack(fill="x", padx=16, pady=pady)
+    return card
+
+
 def _choose_dialog(tk, root, ui, device, language):
     """The wizard: one dropdown per engine, the microphone, the language.
 
-    Each list holds the engine's models plus "do not download":
-    one value each, large-v3-turbo and v4_rnnt preselected, and a GigaAM-only
-    or Whisper-only set stays reachable through the "do not download" entry.
-    Both lists at "do not download" is not a choice: the window stays open
-    with the reason. The microphone list is the winmm read and
-    "System default" is the empty value config.find_input_device already
-    understands; a microphone menu left untouched answers None, so an
-    existing config keeps its stored device instead of being blanked.
+    Each list holds the engine's models plus "do not download" (and Whisper
+    adds a VoiceStudio preset that skips local weights): large-v3-turbo and
+    v4_rnnt preselected, and a GigaAM-only, Whisper-only or VoiceStudio-only
+    set stays reachable. Both lists skipped without VoiceStudio is not a
+    choice: the window stays open with the reason. The microphone list is
+    the winmm read and "System default" is the empty value
+    config.find_input_device already understands; a microphone menu left
+    untouched answers None, so an existing config keeps its stored device.
     Returns the choice dict, or None when the window closed without Install.
     """
+    bg = "#16181D"
+    card_bg = "#1D2129"
     root.title(installer_text(ui, "title"))
-    root.configure(bg="#16181D")
+    root.configure(bg=bg)
     root.resizable(False, False)
-    tk.Label(root, text=installer_text(ui, "models_heading"),
-             font=("Segoe UI", 11, "bold"), fg="#8FB8E8",
-             bg="#16181D").pack(fill="x", padx=16, pady=(12, 2))
+
+    header = tk.Frame(root, bg=bg)
+    header.pack(fill="x", padx=16, pady=(14, 4))
+    icon = _load_header_icon(tk, size=28)
+    if icon is not None:
+        root._vf_icon = icon  # keep a live reference for Tk
+        tk.Label(header, image=icon, bg=bg).pack(side="left", padx=(0, 8))
+    tk.Label(header, text=installer_text(ui, "models_heading"),
+             font=("Segoe UI", 12, "bold"), fg="#E6E9EF",
+             bg=bg).pack(side="left", fill="x", expand=True, anchor="w")
+
+    def _open_help():
+        with contextlib.suppress(Exception):
+            webbrowser.open(installer_text(ui, "help_url"))
+
+    help_btn = tk.Button(header, text="?", command=_open_help, width=2,
+                         font=("Segoe UI", 9, "bold"), bg="#22262E",
+                         fg="#8FB8E8", relief="flat", bd=0,
+                         activebackground="#2A2F38",
+                         activeforeground="#FFFFFF", cursor="hand2")
+    help_btn.pack(side="right")
+    _bind_hover(help_btn, "#22262E", "#2A2F38")
+
     hint = installer_text(ui, "models_hint")
     if device == "cpu":
         hint += installer_text(ui, "cpu_hint")
-    tk.Label(root, text=hint,
-             font=("Segoe UI", 9), fg="#7A8290", bg="#16181D",
-             wraplength=370, justify="left").pack(fill="x", padx=16)
+    tk.Label(root, text=hint, font=("Segoe UI", 9), fg="#8A93A2", bg=bg,
+             wraplength=420, justify="left").pack(fill="x", padx=16, pady=(0, 4))
+
     no_download = installer_text(ui, "no_download")
+    use_voicestudio = installer_text(ui, "use_voicestudio")
     picked = {}
+    vs_url_var = tk.StringVar(value=DEFAULT_VOICESTUDIO_URL)
+
     for engine, label_key, where in (
             ("whisper", "whisper_group", whisper_where(device, ui)),
             ("gigaam", "gigaam_group", gigaam_where(ui))):
-        group = tk.Frame(root, bg="#16181D")
-        group.pack(fill="x", padx=16, pady=(10, 0))
-        tk.Label(group, text=installer_text(ui, label_key),
-                 font=("Segoe UI", 10, "bold"), fg="#D5D9E0",
-                 bg="#16181D").pack(anchor="w")
-        tk.Label(group, text=where, font=("Segoe UI", 8), fg="#7A8290",
-                 bg="#16181D", wraplength=370,
-                 justify="left").pack(anchor="w", padx=(2, 0))
-        row = tk.Frame(group, bg="#16181D")
-        row.pack(fill="x", padx=(2, 0), pady=(4, 0))
+        card = _make_card(tk, root)
+        top = tk.Frame(card, bg=card_bg)
+        top.pack(fill="x", padx=12, pady=(9, 0))
+        tk.Label(top, text=installer_text(ui, label_key),
+                 font=("Segoe UI", 10, "bold"), fg="#E6E9EF",
+                 bg=card_bg).pack(side="left")
         default = default_whisper() if engine == "whisper" else default_gigaam()
+        size_var = tk.StringVar(
+            value=_size_badge_text(default, no_download, use_voicestudio))
+        tk.Label(top, textvariable=size_var, font=("Segoe UI", 8, "bold"),
+                 fg="#9FB8D6", bg="#252B36", padx=7, pady=2).pack(side="right")
+        tk.Label(card, text=where, font=("Segoe UI", 8), fg="#8A93A2",
+                 bg=card_bg, wraplength=396,
+                 justify="left").pack(anchor="w", padx=12, pady=(2, 0))
+        row = tk.Frame(card, bg=card_bg)
+        row.pack(fill="x", padx=12, pady=(6, 10))
         var = tk.StringVar(value=default)
         picked[engine] = var
-        menu = tk.OptionMenu(row, var,
-                             *[e.id for e in for_engine(engine)], no_download)
-        menu.configure(font=("Segoe UI", 10), bg="#22262E", fg="#D5D9E0",
-                       activebackground="#2A2F38", highlightthickness=0)
+        options = [e.id for e in for_engine(engine)]
+        if engine == "whisper":
+            options.append(use_voicestudio)
+        options.append(no_download)
+        menu = tk.OptionMenu(row, var, *options)
+        _style_option_menu(menu)
         menu.pack(side="left")
+
+        if engine == "whisper":
+            vs_row = tk.Frame(card, bg=card_bg)
+            tk.Label(vs_row, text=installer_text(ui, "voicestudio_url_label"),
+                     font=("Segoe UI", 8), fg="#B4BDCB",
+                     bg=card_bg).pack(side="left", padx=(0, 6))
+            vs_entry = tk.Entry(vs_row, textvariable=vs_url_var, width=32,
+                                font=("Segoe UI", 9), bg="#16181D",
+                                fg="#E6E9EF", insertbackground="#E6E9EF",
+                                relief="flat", highlightthickness=1,
+                                highlightbackground="#343C4D",
+                                highlightcolor="#2E86DE")
+            vs_entry.pack(side="left", fill="x", expand=True)
+
+            def _sync_whisper(*_args, _v=var, _s=size_var, _r=vs_row):
+                val = str(_v.get())
+                _s.set(_size_badge_text(val, no_download, use_voicestudio))
+                if val == use_voicestudio:
+                    _r.pack(fill="x", padx=12, pady=(0, 10))
+                else:
+                    _r.pack_forget()
+                with contextlib.suppress(Exception):
+                    root.update_idletasks()
+
+            var.trace_add("write", _sync_whisper)
+        else:
+            def _sync_gigaam(*_args, _v=var, _s=size_var):
+                _s.set(_size_badge_text(str(_v.get()), no_download))
+
+            var.trace_add("write", _sync_gigaam)
+
     tk.Label(root, text=installer_text(ui, "gigaam_line"),
-             font=("Segoe UI", 9), fg="#7A8290", bg="#16181D",
-             wraplength=370, justify="left").pack(fill="x", padx=16,
-                                                  pady=(8, 0))
+             font=("Segoe UI", 8), fg="#7A8290", bg=bg,
+             wraplength=420, justify="left").pack(fill="x", padx=16,
+                                                  pady=(6, 0))
+
     system_default = installer_text(ui, "mic_system_default")
     mic_var = tk.StringVar(value=system_default)
     mic_touched = {"value": False}
     mic_var.trace_add("write", lambda *_args: mic_touched.update(value=True))
-    mic_row = tk.Frame(root, bg="#16181D")
-    mic_row.pack(fill="x", padx=16, pady=(10, 0))
-    tk.Label(mic_row, text=installer_text(ui, "mic_label"),
-             font=("Segoe UI", 10), fg="#D5D9E0",
-             bg="#16181D").pack(side="left")
+    mic_card = _make_card(tk, root)
+    mic_top = tk.Frame(mic_card, bg=card_bg)
+    mic_top.pack(fill="x", padx=12, pady=(9, 0))
+    tk.Label(mic_top, text=installer_text(ui, "mic_label"),
+             font=("Segoe UI", 10, "bold"), fg="#E6E9EF",
+             bg=card_bg).pack(side="left")
+    tk.Label(mic_top, text="0 GB", font=("Segoe UI", 8, "bold"),
+             fg="#9FB8D6", bg="#252B36", padx=7, pady=2).pack(side="right")
+    mic_row = tk.Frame(mic_card, bg=card_bg)
+    mic_row.pack(fill="x", padx=12, pady=(6, 10))
     mic_menu = tk.OptionMenu(mic_row, mic_var, system_default, *input_devices())
-    mic_menu.configure(font=("Segoe UI", 10), bg="#22262E", fg="#D5D9E0",
-                       activebackground="#2A2F38", highlightthickness=0)
+    _style_option_menu(mic_menu)
     mic_menu.pack(side="left")
+
     codes = supported_languages() or (language,)
     lang_var = tk.StringVar(value=language)
-    lang_row = tk.Frame(root, bg="#16181D")
+    lang_row = tk.Frame(root, bg=bg)
     lang_row.pack(fill="x", padx=16, pady=(10, 0))
     tk.Label(lang_row, text=installer_text(ui, "language_label"),
-             font=("Segoe UI", 10), fg="#D5D9E0",
-             bg="#16181D").pack(side="left")
+             font=("Segoe UI", 9, "bold"), fg="#D5D9E0",
+             bg=bg).pack(side="left", padx=(0, 8))
     lang_menu = tk.OptionMenu(lang_row, lang_var, *codes)
-    lang_menu.configure(font=("Segoe UI", 10), bg="#22262E", fg="#D5D9E0",
-                        activebackground="#2A2F38", highlightthickness=0)
+    _style_option_menu(lang_menu)
     lang_menu.pack(side="left")
     tk.Label(root, text=installer_text(ui, "language_hint"),
-             font=("Segoe UI", 8), fg="#7A8290", bg="#16181D",
-             wraplength=370, justify="left").pack(fill="x", padx=16)
+             font=("Segoe UI", 8), fg="#7A8290", bg=bg,
+             wraplength=420, justify="left").pack(fill="x", padx=16,
+                                                  pady=(3, 0))
+
+    path_var = tk.BooleanVar(value=True)
+    tk.Checkbutton(root, text=installer_text(ui, "add_to_path"),
+                   variable=path_var, font=("Segoe UI", 9),
+                   bg=bg, fg="#D5D9E0", selectcolor="#252B36",
+                   activebackground=bg, activeforeground="#FFFFFF",
+                   highlightthickness=0, bd=0,
+                   cursor="hand2").pack(anchor="w", padx=16, pady=(8, 0))
+
     result = {}
 
     def _install():
-        # one value per engine; both "do not download" is no choice
         ids = []
-        for var in picked.values():
+        external_asr_url = ""
+        for engine, var in picked.items():
             value = str(var.get())
-            if value != no_download and by_id(value) is not None:
+            if engine == "whisper" and value == use_voicestudio:
+                candidate = str(vs_url_var.get() or "").strip()
+                if not candidate.startswith(("http://", "https://")):
+                    warn.configure(
+                        text=installer_text(ui, "voicestudio_url_invalid"))
+                    return
+                external_asr_url = candidate
+            elif value != no_download and by_id(value) is not None:
                 ids.append(value)
-        if not ids:
+        if not ids and not external_asr_url:
             warn.configure(text=installer_text(ui, "no_models_selected"))
             return
         # untouched: no microphone question was answered, an existing config
@@ -506,26 +672,36 @@ def _choose_dialog(tk, root, ui, device, language):
         if mic_touched["value"]:
             mic = str(mic_var.get())
             mic_value = "" if mic == system_default else mic
-        result["choice"] = _choice(ids, lang_var.get(), mic_value)
+        result["choice"] = _choice(ids, lang_var.get(), mic_value,
+                                   external_asr_url=external_asr_url,
+                                   add_to_path=bool(path_var.get()))
         root.destroy()
 
-    btns = tk.Frame(root, bg="#16181D")
-    btns.pack(fill="x", pady=(10, 12))
-    warn = tk.Label(btns, text="", font=("Segoe UI", 9),
-                    fg="#E8A87A", bg="#16181D", wraplength=220,
-                    justify="left")
+    btns = tk.Frame(root, bg=bg)
+    btns.pack(fill="x", pady=(12, 14))
+    warn = tk.Label(btns, text="", font=("Segoe UI", 8),
+                    fg="#E8A87A", bg=bg, wraplength=240, justify="left")
     warn.pack(side="left", padx=(16, 0))
-    tk.Button(btns, text=installer_text(ui, "install"), command=_install,
-              width=10, bg="#2E86DE", fg="white", relief="flat",
-              activebackground="#1B6EC2",
-              activeforeground="white").pack(side="right", padx=(4, 16))
-    tk.Button(btns, text=installer_text(ui, "cancel"), command=root.destroy,
-              width=10, bg="#22262E", fg="#D5D9E0", relief="flat",
-              activebackground="#2A2F38",
-              activeforeground="#D5D9E0").pack(side="right")
+    install_btn = tk.Button(
+        btns, text=installer_text(ui, "install"), command=_install,
+        width=11, font=("Segoe UI", 9, "bold"), bg="#2E86DE", fg="#FFFFFF",
+        relief="flat", bd=0, pady=4, activebackground="#1B6EC2",
+        activeforeground="#FFFFFF", cursor="hand2")
+    install_btn.pack(side="right", padx=(6, 16))
+    _bind_hover(install_btn, "#2E86DE", "#3D94EB")
+    cancel_btn = tk.Button(
+        btns, text=installer_text(ui, "cancel"), command=root.destroy,
+        width=10, font=("Segoe UI", 9), bg="#22262E", fg="#D5D9E0",
+        relief="flat", bd=0, pady=4, activebackground="#2A2F38",
+        activeforeground="#FFFFFF", cursor="hand2")
+    cancel_btn.pack(side="right")
+    _bind_hover(cancel_btn, "#22262E", "#2A2F38")
+
     root.update_idletasks()
     sw_, sh_ = root.winfo_screenwidth(), root.winfo_screenheight()
-    root.geometry(f"+{(sw_ - root.winfo_reqwidth()) // 2}+{max(60, (sh_ - root.winfo_reqheight()) // 3)}")
+    root.geometry(
+        f"+{(sw_ - root.winfo_reqwidth()) // 2}"
+        f"+{max(60, (sh_ - root.winfo_reqheight()) // 3)}")
     root.mainloop()
     return result.get("choice")  # None when cancelled
 
@@ -667,9 +843,7 @@ def models_from_args(args):
     _one_per_engine(ids)
     if external_url:
         picked = [e.id for e in LANGUAGE_MODELS if e.id in ids]
-        choice = _choice(picked, "", input_device)
-        choice["external_asr_url"] = external_url
-        return choice
+        return _choice(picked, "", input_device, external_asr_url=external_url)
     picked = [e.id for e in LANGUAGE_MODELS if e.id in ids] or default_models()
     return _choice(picked, "", input_device)
 

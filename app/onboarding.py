@@ -6,6 +6,7 @@ a GUI or a keyboard backend. The wizard itself is a Toplevel on the HUD
 thread; it only polls the shared live view.
 """
 import contextlib
+import os
 import threading
 
 from keymap import (
@@ -14,6 +15,22 @@ from keymap import (
     combo_to_pynput,
     combo_tokens,
 )
+
+# Palette matching the v0.7 dark HUD / Settings theme.
+_BG = "#16181D"
+_SURFACE = "#22262E"
+_SURFACE_ACTIVE = "#2A2F38"
+_ACCENT = "#2E86DE"
+_ACCENT_ACTIVE = "#1B6EC2"
+_STEP_DONE = "#3FA34D"
+_STEP_TODO = "#29303D"
+_TITLE_FG = "#8FB8E8"
+_TITLE_HOVER = "#53A0F5"
+_FG = "#D5D9E0"
+_MUTED = "#9AA3B0"
+_LEVEL_FG = "#9FE0A8"
+_ICON_PNG = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "assets", "icon.png")
 
 # Reserved combinations in canonical tokens (see keymap): "cmd" is the Windows
 # key, "esc" the escape key, so a combo typed with an alias still matches.
@@ -89,6 +106,38 @@ def needed(cfg):
     return not bool((cfg or {}).get("onboarding_done", False))
 
 
+def initial_step(cfg: dict | None) -> int:
+    """Starting wizard step: 1 (microphone) when installer already configured."""
+    data = cfg if isinstance(cfg, dict) else {}
+    if data.get("installer_configured") is True:
+        return 1
+    if str(data.get("input_device") or "").strip():
+        return 1
+    return 0
+
+
+def _load_brand_icon(master, size: int = 24):
+    """Load the orbital brand icon scaled to ``size`` px, or None."""
+    if not os.path.isfile(_ICON_PNG):
+        return None
+    with contextlib.suppress(Exception):
+        from PIL import Image, ImageTk
+
+        with Image.open(_ICON_PNG) as raw:
+            img = raw.convert("RGBA").resize(
+                (size, size), Image.Resampling.LANCZOS)
+            return ImageTk.PhotoImage(img, master=master)
+    with contextlib.suppress(Exception):
+        import tkinter as tk
+
+        photo = tk.PhotoImage(master=master, file=_ICON_PNG)
+        factor = max(1, photo.width() // max(1, size))
+        if factor > 1:
+            photo = photo.subsample(factor, factor)
+        return photo
+    return None
+
+
 def apply_choices(cfg, language=None, locale=None, hotkey=None,
                   input_device=None, done=True):
     """Merge the wizard's answers into safe values.
@@ -129,7 +178,7 @@ class OnboardingWindow:
         self.tr = service.tr
         self.live = service.live
         self.cfg = service.cfg
-        self.step = 0
+        self.step = initial_step(self.cfg)
         self.choices = {
             "language": self.cfg.get("language", "en"),
             "locale": self.cfg.get("locale", "auto"),
@@ -143,46 +192,102 @@ class OnboardingWindow:
 
         self.win = tk.Toplevel(master)
         self.win.title(self.tr("onboarding.title"))
+        scale = 1.0
         with contextlib.suppress(Exception):
             import winfx
             winfx.brand_icon(self.win)
-        self.win.configure(bg="#16181D")
+            winfx.dark_title(self.win)
+            winfx.round_native(self.win)
+            scale = winfx.dpi_factor(self.win)
+        px = lambda v: max(1, int(round(v * scale)))  # noqa: E731
+        self.win.configure(bg=_BG)
         self.win.resizable(False, False)
         self.win.protocol("WM_DELETE_WINDOW", self._skip)
 
-        tk.Label(self.win, text=self.tr("onboarding.title"),
-                 font=("Segoe UI", 12, "bold"), fg="#8FB8E8",
-                 bg="#16181D").pack(anchor="w", padx=18, pady=(14, 2))
+        header = tk.Frame(self.win, bg=_BG)
+        header.pack(fill="x", padx=18, pady=(14, 8))
+        self._brand_photo = _load_brand_icon(self.win, size=px(24))
+        if self._brand_photo is not None:
+            tk.Label(header, image=self._brand_photo, bg=_BG,
+                     borderwidth=0).pack(side="left", padx=(0, 8))
+        tk.Label(header, text=self.tr("onboarding.title"),
+                 font=("Segoe UI", 12, "bold"), fg=_TITLE_FG,
+                 bg=_BG).pack(side="left", anchor="w")
+        with contextlib.suppress(Exception):
+            import help_links
+
+            help_links.make_help_button(
+                header,
+                "record_source",
+                self._help_lang,
+                px,
+                bg=_BG,
+                fg=_MUTED,
+            ).pack(side="right", padx=(8, 0))
+
+        stepper = tk.Frame(self.win, bg=_BG)
+        stepper.pack(fill="x", padx=18, pady=(0, 8))
+        self._stepper_segments = []
+        for idx in range(3):
+            seg = tk.Frame(stepper, bg=_STEP_TODO, height=4,
+                           highlightthickness=0, borderwidth=0)
+            seg.pack(side="left", fill="x", expand=True,
+                     padx=(0, 6 if idx < 2 else 0))
+            self._stepper_segments.append(seg)
+
         self.head = tk.Label(self.win, text="", font=("Segoe UI", 10, "bold"),
-                             fg="#D5D9E0", bg="#16181D")
+                             fg=_FG, bg=_BG)
         self.head.pack(anchor="w", padx=18)
-        self.body = tk.Frame(self.win, bg="#16181D")
+        self.body = tk.Frame(self.win, bg=_BG)
         self.body.pack(fill="both", expand=True, padx=18, pady=(8, 4))
         self.note = tk.Label(self.win, text="", font=("Segoe UI", 9),
-                             fg="#9AA3B0", bg="#16181D", justify="left",
+                             fg=_MUTED, bg=_BG, justify="left",
                              wraplength=420)
         self.note.pack(anchor="w", padx=18, pady=(0, 6))
 
-        bar = tk.Frame(self.win, bg="#16181D")
+        bar = tk.Frame(self.win, bg=_BG)
         bar.pack(fill="x", padx=18, pady=(0, 14))
         self.btn_skip = tk.Button(bar, text=self.tr("onboarding.skip"),
                                   command=self._skip, width=10, relief="flat",
-                                  bg="#22262E", fg="#D5D9E0",
-                                  activebackground="#2A2F38")
+                                  bg=_SURFACE, fg=_FG,
+                                  activebackground=_SURFACE_ACTIVE)
         self.btn_skip.pack(side="left")
         self.btn_next = tk.Button(bar, text=self.tr("onboarding.next"),
                                   command=self._next, width=10, relief="flat",
-                                  bg="#2E86DE", fg="white",
-                                  activebackground="#1B6EC2")
+                                  bg=_ACCENT, fg="white",
+                                  activebackground=_ACCENT_ACTIVE)
         self.btn_next.pack(side="right")
         self.btn_back = tk.Button(bar, text=self.tr("onboarding.back"),
                                   command=self._back, width=10, relief="flat",
-                                  bg="#22262E", fg="#D5D9E0",
-                                  activebackground="#2A2F38")
+                                  bg=_SURFACE, fg=_FG,
+                                  activebackground=_SURFACE_ACTIVE)
         self.btn_back.pack(side="right", padx=(0, 6))
 
         self._render()
         self.win.after(120, self._tick)
+
+    def _help_lang(self):
+        loc = str(self.choices.get("locale") or "").strip().lower()
+        if loc and loc != "auto":
+            return loc
+        with contextlib.suppress(Exception):
+            import i18n
+            return i18n.resolve(self.cfg)
+        return str(self.choices.get("language") or "en")
+
+    def _update_stepper(self):
+        segs = getattr(self, "_stepper_segments", None)
+        if not segs:
+            return
+        for idx, seg in enumerate(segs):
+            if idx < self.step:
+                color = _STEP_DONE
+            elif idx == self.step:
+                color = _ACCENT
+            else:
+                color = _STEP_TODO
+            with contextlib.suppress(Exception):
+                seg.configure(bg=color)
 
     # -- steps -----------------------------------------------------------
     def _render(self):
@@ -190,6 +295,7 @@ class OnboardingWindow:
         for child in self.body.winfo_children():
             child.destroy()
         self.note.configure(text="")
+        self._update_stepper()
         self.head.configure(text=(
             f"{self.tr('onboarding.step')} {self.step + 1}/3  -  "
             f"{self.tr(f'onboarding.step{self.step + 1}')}"))
@@ -244,22 +350,39 @@ class OnboardingWindow:
                       if value == current), default_label)
         self.v_dev = tk.StringVar(value=shown)
         tk.Label(self.body, text=self.tr("settings.device"),
-                 bg="#16181D", fg="#D5D9E0").pack(anchor="w", pady=(2, 0))
+                 bg=_BG, fg=_FG).pack(anchor="w", pady=(2, 0))
         tk.OptionMenu(self.body, self.v_dev, *self._device_by_name,
                       command=lambda _v: self.choices.update(
                           input_device=self._device_by_name.get(
                               self.v_dev.get(), ""))
-                      ).pack(anchor="w", pady=(0, 8))
+                      ).pack(anchor="w", pady=(0, 6))
+        self.btn_lang = tk.Button(
+            self.body,
+            text="\u2190 " + self.tr("onboarding.step1"),
+            command=lambda: self._goto_step(0),
+            font=("Segoe UI", 8, "underline"),
+            fg=_TITLE_FG,
+            bg=_BG,
+            activebackground=_BG,
+            activeforeground=_TITLE_HOVER,
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            padx=0,
+            pady=2,
+            cursor="hand2",
+        )
+        self.btn_lang.pack(anchor="w", pady=(0, 6))
         self.v_level = tk.StringVar(value=self.tr("onboarding.level", pct=0))
-        tk.Label(self.body, textvariable=self.v_level, bg="#16181D",
-                 fg="#9FE0A8").pack(anchor="w")
+        tk.Label(self.body, textvariable=self.v_level, bg=_BG,
+                 fg=_LEVEL_FG).pack(anchor="w")
         self.btn_test = tk.Button(self.body, text=self.tr("onboarding.test"),
                                   command=self._toggle_test, width=18,
-                                  relief="flat", bg="#22262E", fg="#D5D9E0",
-                                  activebackground="#2A2F38")
+                                  relief="flat", bg=_SURFACE, fg=_FG,
+                                  activebackground=_SURFACE_ACTIVE)
         self.btn_test.pack(anchor="w", pady=(6, 6))
-        self.test_lbl = tk.Label(self.body, text="", bg="#16181D",
-                                 fg="#D5D9E0", wraplength=420, justify="left")
+        self.test_lbl = tk.Label(self.body, text="", bg=_BG,
+                                 fg=_FG, wraplength=420, justify="left")
         self.test_lbl.pack(anchor="w")
         self.note.configure(text=self.tr("onboarding.test_hint"))
 
@@ -374,6 +497,12 @@ class OnboardingWindow:
                 "onboarding.hotkey_ok", combo=self.choices["hotkey"]))
 
     # -- navigation -------------------------------------------------------
+    def _goto_step(self, step):
+        target = max(0, min(2, int(step)))
+        if target != self.step:
+            self.step = target
+            self._render()
+
     def _back(self):
         if self.step > 0:
             self.step -= 1

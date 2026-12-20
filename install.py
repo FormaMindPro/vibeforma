@@ -1,28 +1,12 @@
 """VibeForma - local installer (stdlib only; heavy deps go into the venv).
 
 Usage:
-  install.cmd                     one-click (double click)
-  python install.py               same as install.cmd
-  python install.py --model large-v3
-  python install.py --models large-v3-turbo,v4_rnnt
-  python install.py --language ru
-  python install.py --dry-run     show the plan without executing
-  python install.py --cpu         force CPU (int8): no CUDA wheels
+  install.cmd | python install.py [--model NAME | --models A,B]
+  python install.py --language ru | --dry-run | --cpu
 
-Without explicit --model/--models/--input-device the installer asks: a Tk
-dialog (one dropdown per engine, the microphone and the language) on an
-interactive run - large-v3-turbo and v4_rnnt selected on any machine; the
-configured model when config.json already exists (a catalog name, or a CT2
-folder / Hugging Face repo id already on disk); the same defaults silently
-on an unattended run. --model installs exactly that one Whisper model, no
-window (the updater's contract); --models takes one model per engine and
---input-device the microphone. Language: Windows locale, en as fallback.
-
-The install is a transaction. The environment is checked before anything is
-written; the first failed step stops the chain (no shortcuts, no config, no
-launch); a fresh install removes what it created, an existing install is
-restored from a backup. Every step and error tail goes to install.log in
-%LOCALAPPDATA%\\VibeForma\\logs (override with --log).
+Without explicit flags the installer asks in a Tk dialog (or reuses an
+existing config.json); unattended runs use defaults. Every install is a
+transaction with rollback on failure and logs in %LOCALAPPDATA%\\VibeForma\\logs.
 """
 import argparse
 import os
@@ -107,10 +91,12 @@ from install_env import (
     windows_language,
 )
 from install_steps import (
+    QuietStepLog,
     backup_target,
     cleanup_fresh,
     copy_app,
     copy_test_wav,
+    count_steps,
     fresh_cleanup,
     gigaam_install,
     gigaam_step,
@@ -127,6 +113,7 @@ from install_steps import (
     write_marker,
 )
 from install_system import (
+    add_dir_to_user_path,
     legacy_detected,
     legacy_dir,
     make_shortcuts,
@@ -257,6 +244,11 @@ def run(args, log):
 
     backup = None
     keep_backup = False
+    legacy = legacy_detected()
+    add_path = bool(choice.get("add_to_path"))
+    log = QuietStepLog(log, count_steps(
+        has_legacy=bool(legacy), models=models, local_model=local_model,
+        add_to_path=add_path, selftest=args.selftest))
     remove_fresh = fresh_cleanup(target, created, state)
     try:
         if state == "existing":
@@ -270,7 +262,6 @@ def run(args, log):
              f"copytree app/ -> {target}", lambda: copy_app(target))
         step(log, "Test WAV", "copy test_ru.wav",
              lambda: copy_test_wav(target))
-        legacy = legacy_detected()
         if legacy:
             step(log, "Old install",
                  f"copy config, hotwords and models from {legacy}",
@@ -308,6 +299,9 @@ def run(args, log):
                  lambda: remove_legacy_shortcuts(log, legacy))
         step(log, "Settings > Apps", "per-user uninstall entry",
              lambda: write_uninstall_entry(target, log, version=version))
+        if add_path:
+            step(log, "PATH", "add install folder to user PATH",
+                 lambda: add_dir_to_user_path(target, log))
         if args.selftest:
             step(log, "Selftest", "main.py --selftest (model, WAV, clipboard)",
                  lambda: run_selftest(target, vp, log))

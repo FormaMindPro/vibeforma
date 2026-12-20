@@ -318,6 +318,7 @@ class FakeTk:
 
 WORDS = {
     "onboarding.level": "Level: {pct}%",
+    "onboarding.step1": "Language",
     "onboarding.stop": "Stop",
     "onboarding.test": "Test microphone",
     "onboarding.test_empty": "No speech heard",
@@ -508,3 +509,54 @@ def test_microphone_step_falls_back_when_a_saved_device_is_gone():
     tk = FakeTk()
     window._build_microphone(tk)
     assert window.v_dev.value == "System default"
+
+
+# -- initial_step & v0.7 polish -------------------------------------------
+
+
+def test_initial_step_skips_language_when_installer_configured():
+    assert onboarding.initial_step(None) == 0
+    assert onboarding.initial_step({}) == 0
+    assert onboarding.initial_step({"installer_configured": False}) == 0
+    assert onboarding.initial_step({"installer_configured": True}) == 1
+    assert onboarding.initial_step({"input_device": "USB Mic"}) == 1
+    assert onboarding.initial_step({"input_device": "   "}) == 0
+    assert onboarding.initial_step({"input_device": ""}) == 0
+
+
+def test_microphone_step_offers_change_language_button():
+    svc = FakeMicSvc(devices=("USB Mic",))
+    window = make_window(svc, choices={"input_device": "USB Mic"})
+    window.step = 1
+    jumped = []
+    window._goto_step = jumped.append
+    tk = FakeTk()
+    window._build_microphone(tk)
+    assert window.btn_lang.options["text"].endswith("Language")
+    window.btn_lang.options["command"]()
+    assert jumped == [0]
+
+
+def test_stepper_colors_reflect_current_step():
+    window = object.__new__(onboarding.OnboardingWindow)
+    window._stepper_segments = [FakeWidget(), FakeWidget(), FakeWidget()]
+    window.step = 1
+    window._update_stepper()
+    assert [s.options["bg"] for s in window._stepper_segments] == [
+        "#3FA34D", "#2E86DE", "#29303D",
+    ]
+
+
+def test_onboarding_source_is_ascii_and_gui_free_at_import():
+    import ast
+
+    source = pathlib.Path(onboarding.__file__).read_text(encoding="utf-8")
+    assert source.isascii()
+    top_imports = set()
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Import):
+            top_imports.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            top_imports.add(node.module.split(".")[0])
+    for forbidden in ("tkinter", "pynput", "help_links", "PIL", "webbrowser"):
+        assert forbidden not in top_imports

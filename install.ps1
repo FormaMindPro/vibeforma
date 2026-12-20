@@ -81,7 +81,11 @@ foreach ($c in @("python", "py")) {
     } catch {}
 }
 if (-not $pyCmd) {
-    Write-Host "[X] Python not found. Install Python 3.10+ from https://www.python.org/downloads/ (tick 'Add python.exe to PATH') and run the command again."
+    Write-Host "[X] Python 3.10+ was not found."
+    Write-Host "    Install it with winget (PowerShell or cmd):"
+    Write-Host "      winget install Python.Python.3.12"
+    Write-Host "    Or download from https://www.python.org/downloads/ (tick 'Add python.exe to PATH')."
+    Write-Host "    Then reopen this terminal so PATH updates and run the command again."
     throw "Python not found - install Python 3.10+ and run the command again."
 }
 if ($pyCmd -eq "py") { $pyArgs = @("-3") }

@@ -1,9 +1,11 @@
 """Installer system: legacy migration, uninstall entry, shortcuts."""
 import contextlib
+import ctypes
 import json
 import os
 import shutil
 import subprocess
+import sys
 
 from install_core import (
     LEGACY_DIR_NAME,
@@ -152,6 +154,90 @@ def remove_uninstall_entry(winreg_mod=None):
         return False
     winreg_mod.CloseKey(key)
     winreg_mod.DeleteKey(winreg_mod.HKEY_CURRENT_USER, UNINSTALL_KEY)
+    return True
+
+
+def merge_path_entries(current_path, target_dir):
+    """Add ``target_dir`` to a semicolon-separated PATH string once.
+
+    Deduplication is case-insensitive and ignores trailing path separators.
+    Returns ``(new_path, changed)``.
+    """
+    cleaned = str(target_dir or "").strip().strip('"').rstrip("\\/")
+    raw = str(current_path or "")
+    if not cleaned:
+        return raw, False
+    # preserve drive roots such as "C:" as "C:\\"
+    if len(cleaned) == 2 and cleaned[1] == ":":
+        cleaned += "\\"
+    needle = cleaned.rstrip("\\/").lower()
+    entries = [part.strip() for part in raw.split(";") if part.strip()]
+    for entry in entries:
+        if entry.strip('"').rstrip("\\/").lower() == needle:
+            return raw, False
+    entries.append(cleaned)
+    return ";".join(entries), True
+
+
+def _broadcast_environment_change():
+    """Notify Windows Explorer and shells that HKCU\\Environment changed."""
+    if sys.platform != "win32":
+        return
+    with contextlib.suppress(Exception):
+        hwnd_broadcast = 0xFFFF
+        wm_settingchange = 0x001A
+        smto_abortifhung = 0x0002
+        result = ctypes.c_ulong()
+        ctypes.windll.user32.SendMessageTimeoutW(
+            hwnd_broadcast, wm_settingchange, 0, "Environment",
+            smto_abortifhung, 5000, ctypes.byref(result))
+
+
+def add_dir_to_user_path(target_dir, log=None, winreg_mod=None):
+    """Append ``target_dir`` to HKCU\\Environment\\Path (idempotent, user-only).
+
+    Never modifies HKLM system PATH. Returns True only when the registry
+    value was actually updated; returns False on non-Windows, when already
+    present, or on any registry error.
+    """
+    real_winreg = winreg_mod is None
+    if real_winreg:
+        if sys.platform != "win32":
+            return False
+        try:
+            import winreg as winreg_mod
+        except ImportError:
+            return False
+    cleaned = str(target_dir or "").strip()
+    if not cleaned:
+        return False
+    try:
+        access = winreg_mod.KEY_READ | winreg_mod.KEY_SET_VALUE
+        key = winreg_mod.OpenKey(
+            winreg_mod.HKEY_CURRENT_USER, "Environment", 0, access)
+        try:
+            try:
+                current, reg_type = winreg_mod.QueryValueEx(key, "Path")
+            except FileNotFoundError:
+                current, reg_type = "", winreg_mod.REG_EXPAND_SZ
+            if reg_type not in (winreg_mod.REG_SZ, winreg_mod.REG_EXPAND_SZ):
+                reg_type = winreg_mod.REG_EXPAND_SZ
+            merged, changed = merge_path_entries(current, cleaned)
+            if not changed:
+                if log is not None:
+                    log.write(f"   PATH already contains {cleaned}")
+                return False
+            winreg_mod.SetValueEx(key, "Path", 0, reg_type, merged)
+        finally:
+            winreg_mod.CloseKey(key)
+    except OSError as error:
+        if log is not None:
+            log.write(f"   [!] could not update user PATH: {error}")
+        return False
+    if real_winreg:
+        _broadcast_environment_change()
+    if log is not None:
+        log.write(f"   added {cleaned} to user PATH")
     return True
 
 

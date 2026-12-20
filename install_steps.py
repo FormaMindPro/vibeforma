@@ -29,9 +29,82 @@ from install_core import (
     InstallError,
     app_version,
     run_logged,
+    say,
     step,
 )
 from install_system import legacy_detected
+
+
+def step_prefix(index, total, title):
+    """Concise numbered progress label for console output."""
+    safe_total = max(int(index), int(total))
+    return f"[{int(index)}/{safe_total}] {title}"
+
+
+def count_steps(*, has_legacy=False, models=(), local_model=False,
+                add_to_path=False, selftest=False):
+    """Number of logged ``[step]`` lines emitted by the main install chain."""
+    # copy app, test WAV, old install, venv, base pip, GigaAM pip,
+    # config.json, shortcuts, Settings > Apps, launch/skip = 10
+    total = 10
+    total += 1 if local_model else len(list(models or ()))
+    if has_legacy:
+        total += 1  # drop old shortcuts
+    if add_to_path:
+        total += 1
+    if selftest:
+        total += 1
+    return total
+
+
+class QuietStepLog:
+    """Log proxy that keeps stdout concise while install.log stays complete.
+
+    Command traces (``$ cmd``, ``rc=...``) and blank spacer lines go only to
+    the persistent log file; ``[step] <title>`` lines print as numbered
+    single-line progress headers on stdout while staying verbatim in the log.
+    Errors, warnings, and failure tails always appear in both places.
+    """
+
+    def __init__(self, raw, total_steps=11):
+        self._raw = raw
+        self.total_steps = max(1, int(total_steps))
+        self.step_index = 0
+
+    def __getattr__(self, name):
+        return getattr(self._raw, name)
+
+    def _file_only(self, message):
+        if not getattr(self._raw, "persist", False):
+            return
+        if hasattr(self._raw, "_emit"):
+            if getattr(self._raw, "_started", False):
+                self._raw._emit(message)
+            elif hasattr(self._raw, "_pending"):
+                self._raw._pending.append(message)
+        else:
+            self._raw.write(message)
+
+    def write(self, message=""):
+        text = str(message)
+        stripped = text.strip()
+        if text == "":
+            self._file_only(text)
+            return
+        if stripped.startswith("[step] "):
+            self.step_index += 1
+            title = stripped[len("[step] "):]
+            say(step_prefix(self.step_index, self.total_steps, title))
+            self._file_only(text)
+            return
+        if (text == "   [OK]"
+                or stripped.startswith("$ ")
+                or stripped.startswith("rc=")
+                or text.startswith("   dependencies:")
+                or text.startswith("   backup of ")):
+            self._file_only(text)
+            return
+        self._raw.write(text)
 
 
 def write_marker(target, model, device, complete):
@@ -563,6 +636,7 @@ def write_config(target, model, device, compute, language, log, ask=None,
         if not wrote:
             log.write("   config.json already exists - model and language kept")
             return True
+        cfg["installer_configured"] = True
         try:
             with open(path, "w", encoding="utf-8") as handle:
                 json.dump(cfg, handle, ensure_ascii=False, indent=2)
@@ -571,7 +645,8 @@ def write_config(target, model, device, compute, language, log, ask=None,
         return True
     data = {"model": model, "device": device, "compute_type": compute,
             "language": language, "locale": "auto",
-            "input_device": input_device if input_device is not None else ""}
+            "input_device": input_device if input_device is not None else "",
+            "installer_configured": True}
     if gigaam_model:
         data["gigaam_model"] = gigaam_model
     ext_url = str(external_asr_url or "").strip()
