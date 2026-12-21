@@ -689,7 +689,15 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                     window_title=window_title,
                     process_name=process_name,
                 )
+            with_mic = bool(picked.get("with_mic", True))
             own_target = not target_hwnd
+            if not with_mic:
+                self._deliver_annotate_without_mic(
+                    capture,
+                    annotated_img,
+                    target_hwnd=None if own_target else target_hwnd,
+                )
+                return
             self._pending_annotate = (capture, png_bytes, annotated_img)
             self._panel_mode = own_target
             self.start_recording()
@@ -1510,6 +1518,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             self.live["record_source"] = ""
             self.live["record_limit_s"] = 0.0
             self._panel_mode = False
+            self._pending_annotate = None
             self.live["partial"] = ""
             self.live["subtitles"] = []
             self.live["level"] = 0.0
@@ -1600,6 +1609,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                         chunk_passes = list(take.passes)
                         chunk_first = float(take.first_segment_at or 0.0)
             if not rec.had_speech() and not chunk_texts:
+                self._pending_annotate = None
                 if self._test_mode:
                     self._finish_mic_test("", "empty")
                     return
@@ -1977,6 +1987,43 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             self._app_profile_ready = False
             if self._running:
                 self._set_state(STATE_IDLE)
+
+    def _deliver_annotate_without_mic(
+        self,
+        capture: Any,
+        annotated_img: Any,
+        *,
+        target_hwnd: int | None = None,
+    ) -> None:
+        """Paste or copy an annotated screenshot without starting voice dictation."""
+        import annotate as annotate_mod
+        import insert as insert_mod
+
+        can_paste = bool(target_hwnd) and (
+            not self.cfg.get("confirm_focus_change", True)
+            or insert_mod.get_foreground_hwnd() == target_hwnd
+        )
+        if capture.image_path:
+            prompt = annotate_mod.format_annotated_prompt("", capture)
+            if can_paste:
+                insert_mod.insert_text(
+                    prompt,
+                    restore_clipboard=self.cfg.get("restore_clipboard", True),
+                    log=self.log,
+                    target_hwnd=target_hwnd,
+                    paste_method=self.cfg.get("paste_method", "shift_insert"),
+                    exclude_history=self.cfg.get("clipboard_exclude_history", False),
+                )
+            else:
+                insert_mod.copy_text(prompt)
+                self.log.info("Annotate capture path copied to clipboard (no mic)")
+        elif can_paste:
+            insert_mod.paste_clipboard_image(
+                annotated_img, target_hwnd=target_hwnd, log=self.log
+            )
+        else:
+            insert_mod.copy_image(annotated_img, log=self.log)
+            self.log.info("Annotate image copied to clipboard (no mic)")
 
     def _archive_record(
         self,

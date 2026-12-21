@@ -67,8 +67,11 @@ _DEFAULT_STRINGS: dict[str, str] = {
     "annotate.undo": "\u21b6 Undo",
     "annotate.clear": "Clear",
     "annotate.done": "\u2713 Copy",
+    "annotate.done_mic": "\U0001f3a4 With mic",
     "annotate.cancel": "\u2715",
-    "annotate.hint_bar": "1-4 tools \u00b7 Ctrl+Z undo \u00b7 Enter copy \u00b7 Esc cancel",
+    "annotate.hint_bar": (
+        "1-4 tools \u00b7 Ctrl+Z undo \u00b7 Enter copy \u00b7 Ctrl+Enter mic \u00b7 Esc cancel"
+    ),
     "annotate.pick_hint": (
         "Screen {idx} \u00b7 {w}\u00d7{h}  \u2014  "
         "drag a region or click for full screen  (Esc \u2014 cancel)"
@@ -1377,7 +1380,11 @@ def run_interactive_overlay(
             mons = list_monitors()
             picked_monitor = next((m for m in mons if m[4]), mons[0])
 
-        result: dict[str, Any] = {"cancelled": True, "annotations": []}
+        result: dict[str, Any] = {
+            "cancelled": True,
+            "annotations": [],
+            "with_mic": False,
+        }
 
         if picked_monitor is None:
             mons = list_monitors()
@@ -1502,6 +1509,13 @@ def run_interactive_overlay(
 
         def _confirm(_event: Any = None) -> None:
             result["annotations"] = [ann for ann, _ids in state["history"]]
+            result["with_mic"] = False
+            result["cancelled"] = False
+            root.destroy()
+
+        def _confirm_mic(_event: Any = None) -> None:
+            result["annotations"] = [ann for ann, _ids in state["history"]]
+            result["with_mic"] = True
             result["cancelled"] = False
             root.destroy()
 
@@ -1584,6 +1598,12 @@ def run_interactive_overlay(
             parent_bg=BAR_BG, height=pill_h, radius=pill_r,
             padx=_px(9), min_w=_px(30), font=pill_font,
         ).pack(side="right", padx=(_px(2), 0))
+        _PillButton(
+            bar, t("annotate.done_mic"), _confirm_mic,
+            bg=PILL_BG, hover_bg=PILL_HOVER, fg=FG,
+            parent_bg=BAR_BG, height=pill_h, radius=pill_r,
+            padx=_px(11), min_w=_px(68), font=pill_font,
+        ).pack(side="right", padx=(_px(4), _px(2)))
         _PillButton(
             bar, t("annotate.done"), _confirm,
             bg=ACCENT, hover_bg=ACCENT_HOVER, fg="#FFFFFF",
@@ -1787,6 +1807,7 @@ def run_interactive_overlay(
         canvas.bind("<ButtonRelease-1>", on_up)
         canvas.bind("<Button-3>", _cancel)
         root.bind("<Return>", _confirm)
+        root.bind("<Control-Return>", _confirm_mic)
         root.bind("<Escape>", _cancel)
         root.bind("<Control-z>", _undo)
         root.bind("<Control-Z>", _undo)
@@ -1812,6 +1833,7 @@ def run_interactive_overlay(
             "box": first_box,
             "points": points,
             "region": region_bbox,
+            "with_mic": bool(result["with_mic"]),
         }
         if pick_meta.get("window_title"):
             out["window_title"] = pick_meta["window_title"]

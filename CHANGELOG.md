@@ -1,3 +1,17 @@
+## 0.7.4 — 2026-12-22
+
+### Added
+- **Screenshot editor copy-only button (`app/annotate.py`, `app/vibeforma/service.py`, locales).**
+  The toolbar now has two actions: `✓ Copy` (`Enter`) immediately copies and pastes the screenshot
+  without starting the microphone (or saves the PNG and inserts its path/context in file mode;
+  if focus moved away, it stays in the clipboard), and `🎤 With mic` (`Ctrl+Enter`) keeps the
+  existing screenshot + voice dictation flow.
+
+### Fixed
+- **Pending screenshot cleanup (`app/vibeforma/service.py`).** Cancelling a recording with `Esc`
+  or stopping with no speech now clears `_pending_annotate` so an earlier screenshot never leaks
+  into the next dictation.
+
 ## 0.7.3 — 2026-12-20
 
 ### Fixed

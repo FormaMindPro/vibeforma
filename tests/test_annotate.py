@@ -246,6 +246,88 @@ def test_run_interactive_overlay_signature_and_tr_helper() -> None:
     t_custom = annotate._make_tr(lambda key: "Custom" if key == "annotate.clear" else key)
     assert t_custom("annotate.clear") == "Custom"
     assert "Copy" in t_custom("annotate.done")
+    assert "With mic" in t_custom("annotate.done_mic")
+    assert "Ctrl+Enter" in t_custom("annotate.hint_bar")
+
+
+def test_begin_annotated_capture_copy_only_and_with_mic(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import sys
+    import types
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
+    from vibeforma.service import Service
+
+    svc = Service.__new__(Service)
+    svc.cfg = {"annotate_output": "clipboard", "confirm_focus_change": True}
+    svc.log = types.SimpleNamespace(
+        info=lambda *a, **k: None,
+        exception=lambda *a, **k: None,
+        warning=lambda *a, **k: None,
+    )
+    svc.tray = None
+    svc._pending_annotate = None
+    svc._panel_mode = False
+    svc._target_hwnd = None
+    svc._target_title = ""
+    started = []
+    svc.start_recording = lambda: started.append(True)  # type: ignore[method-assign]
+
+    calls: list[tuple[str, object]] = []
+    fake_insert = types.SimpleNamespace(
+        get_foreground_hwnd=lambda: 123,
+        paste_clipboard_image=lambda img, target_hwnd=None, log=None: calls.append(
+            ("paste_image", target_hwnd)
+        ),
+        copy_image=lambda img, log=None: calls.append(("copy_image", img)),
+        insert_text=lambda text, **kw: calls.append(("insert_text", text)),
+        copy_text=lambda text: calls.append(("copy_text", text)),
+    )
+    monkeypatch.setitem(sys.modules, "insert", fake_insert)
+
+    img = Image.new("RGB", (60, 40), color=(20, 40, 60))
+
+    # Copy only while target window is focused -> immediate image paste, no recording.
+    svc.begin_annotated_capture(
+        {"image": img, "with_mic": False}, target_hwnd=123, window_title="Editor"
+    )
+    assert started == []
+    assert svc._pending_annotate is None
+    assert calls == [("paste_image", 123)]
+
+    # Copy only while focus moved away -> stays in clipboard, no paste/recording.
+    calls.clear()
+    svc.begin_annotated_capture(
+        {"image": img, "with_mic": False}, target_hwnd=999, window_title="Other"
+    )
+    assert started == []
+    assert svc._pending_annotate is None
+    assert len(calls) == 1 and calls[0][0] == "copy_image"
+
+    # With mic -> saves pending capture and starts recording.
+    calls.clear()
+    svc.begin_annotated_capture(
+        {"image": img, "with_mic": True}, target_hwnd=123, window_title="Editor"
+    )
+    assert started == [True]
+    assert svc._pending_annotate is not None
+    assert calls == []
+
+    # File mode copy only -> formats path/context and pastes text without recording.
+    calls.clear()
+    started.clear()
+    svc._pending_annotate = None
+    svc.cfg = {"annotate_output": "file", "annotate_dir": str(tmp_path / "vf_ann_test")}
+    svc.begin_annotated_capture(
+        {"image": img, "with_mic": False}, target_hwnd=123, window_title="Editor"
+    )
+    assert started == []
+    assert svc._pending_annotate is None
+    assert len(calls) == 1 and calls[0][0] == "insert_text"
+    assert "Screenshot:" in str(calls[0][1])
 
 
 def test_find_window_at_z_order_boundaries_and_miss() -> None:

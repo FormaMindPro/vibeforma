@@ -39,7 +39,7 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 <p align="center">
   <sub>Нажмите <code>Ctrl+Alt+Space</code> в любом приложении, говорите и сделайте паузу — готовый текст встанет на место курсора.<br>
-  <a href="https://vibeforma.pro/ru/"><strong>Открыть vibeforma.pro/ru →</strong></a> &nbsp;·&nbsp; <a href="#что-нового-в-v073"><strong>Что нового в v0.7.3 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-против-hex-anomalycohex--и-альтернатив"><strong>Сравнение с Hex →</strong></a></sub>
+  <a href="https://vibeforma.pro/ru/"><strong>Открыть vibeforma.pro/ru →</strong></a> &nbsp;·&nbsp; <a href="#что-нового-в-v074"><strong>Что нового в v0.7.4 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-против-hex-anomalycohex--и-альтернатив"><strong>Сравнение с Hex →</strong></a></sub>
 </p>
 
 ---
@@ -54,7 +54,12 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 ---
 
-## Что нового в v0.7.3
+## Что нового в v0.7.4
+
+- **Вставка скриншота с микрофоном и без.** В панели редактора скриншотов теперь две кнопки: **✓ Копировать** (`Enter`) сразу вставляет рисунок без запуска записи (или оставляет в буфере, если окно сменилось), а **🎤 С микрофоном** (`Ctrl+Enter`) работает как раньше — снимок + голосовая диктовка.
+- **Сброс снимка при отмене или тишине.** Нажатие `Esc` или остановка без речи очищают ожидающий скриншот, чтобы он не прикреплялся к следующей диктовке.
+
+### Ранее в v0.7.3
 
 `v0.7.3` укрепляет линейку 0.7 поверх тёмных настроек, живой телеметрии системы, переключения движков в один клик и перетаскиваемого редактора скриншотов (v0.7.1 и v0.7.2):
 

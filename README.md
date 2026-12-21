@@ -39,7 +39,7 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 <p align="center">
   <sub>Press <code>Ctrl+Alt+Space</code> in any app, speak, pause — clean text appears where your cursor is.<br>
-  <a href="https://vibeforma.pro"><strong>Explore vibeforma.pro →</strong></a> &nbsp;·&nbsp; <a href="#whats-new-in-v073"><strong>What's new in v0.7.3 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-vs-hex-anomalycohex--and-alternatives"><strong>Compare with Hex →</strong></a></sub>
+  <a href="https://vibeforma.pro"><strong>Explore vibeforma.pro →</strong></a> &nbsp;·&nbsp; <a href="#whats-new-in-v074"><strong>What's new in v0.7.4 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-vs-hex-anomalycohex--and-alternatives"><strong>Compare with Hex →</strong></a></sub>
 </p>
 
 ---
@@ -54,7 +54,12 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 ---
 
-## What's new in v0.7.3
+## What's new in v0.7.4
+
+- **Copy a screenshot with or without the mic.** The annotation editor toolbar now offers **✓ Copy** (`Enter`) to paste the screenshot directly without starting a recording (or leave it in the clipboard if focus moved) and **🎤 With mic** (`Ctrl+Enter`) for the screenshot + voice dictation flow.
+- **No leaked screenshot after cancel or silence.** Pressing `Esc` or finishing with no speech clears the pending capture so it never attaches to the next dictation.
+
+### Earlier in v0.7.3
 
 `v0.7.3` hardens the 0.7 line on top of the new dark Settings, live system telemetry, one-click engine switching and a draggable screenshot editor (v0.7.1 and v0.7.2):
 
