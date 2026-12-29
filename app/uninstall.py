@@ -37,8 +37,8 @@ SERVICE_FILES = (
     "test_ru.wav", ".vibeforma-install.json",
 )
 # The copied folders, the bytecode cache of the first run and the venv.
-SERVICE_DIRS = ("assets", "gigaam", "locales", "vibeforma", "__pycache__",
-                ".venv")
+SERVICE_DIRS = ("assets", "gigaam", "locales", "tinyasr", "vibeforma",
+                "__pycache__", ".venv")
 # The uninstaller's own two files stay out of the removal pass: cmd.exe
 # reads the batch line by line, so deleting it mid-run kills the pause and
 # the exit code (the batch hands its own removal to a detached cleanup after

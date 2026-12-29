@@ -1,3 +1,9 @@
+## 0.7.7 — 2026-12-29
+
+### Fixed
+- **Include `tinyasr/` (`tinyasr.dll`) in installer and self-updater copy list (`install_core.py`, `app/uninstall.py`).**
+  `PRODUCT_DIRS` and `SERVICE_DIRS` now include `"tinyasr"`, so both fresh installs and in-place self-updates copy `tinyasr/tinyasr.dll` into the target folder and TinyASR activates immediately.
+
 ## 0.7.6 — 2026-12-29
 
 ### Added

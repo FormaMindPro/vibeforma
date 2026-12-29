@@ -36,7 +36,7 @@ PRODUCT_FILES = ("run.cmd", "mcp.cmd", "requirements.txt", "requirements-cuda.tx
                  "requirements.in", "requirements-cuda.in",
                  "requirements-gigaam.txt", "requirements-gigaam.in",
                  "uninstall.cmd", "uninstall.py", "test_ru.wav", "config.json")
-PRODUCT_DIRS = ("assets", "gigaam", "locales", "vibeforma")
+PRODUCT_DIRS = ("assets", "gigaam", "locales", "tinyasr", "vibeforma")
 # Two product names never come from the source app/: config.json belongs to
 # the target and is written by the config step, test_ru.wav has its own copy
 # step. The rest of PRODUCT_FILES plus the top-level modules and PRODUCT_DIRS
