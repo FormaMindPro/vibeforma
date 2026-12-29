@@ -39,7 +39,7 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 <p align="center">
   <sub>Press <code>Ctrl+Alt+Space</code> in any app, speak, pause — clean text appears where your cursor is.<br>
-  <a href="https://vibeforma.pro"><strong>Explore vibeforma.pro →</strong></a> &nbsp;·&nbsp; <a href="#whats-new-in-v076"><strong>What's new in v0.7.6 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-vs-hex-anomalycohex--and-alternatives"><strong>Compare with Hex →</strong></a></sub>
+  <a href="https://vibeforma.pro"><strong>Explore vibeforma.pro →</strong></a> &nbsp;·&nbsp; <a href="#whats-new-in-v077"><strong>What's new in v0.7.7 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-vs-hex-anomalycohex--and-alternatives"><strong>Compare with Hex →</strong></a></sub>
 </p>
 
 ---
@@ -54,37 +54,16 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 ---
 
-## What's new in v0.7.6
+## What's new in v0.7.7
 
-- **Meet TinyASR (Telegram) — your new instant local engine.** Speak, let go of the hotkey, and watch clean, punctuated text land at your cursor in **~0.10 s** — no GPU, no PyTorch, no gigabyte downloads. The `en-ru-uk` pack weighs just **31.9 MiB**, wakes up in **0.15 s**, runs up to **~100× realtime on a regular CPU**, and even handles mixed Russian + English speech smoothly.
-- **Automatic paragraphs for long thoughts (`tinypar`).** Long dictations and file transcriptions now split naturally into readable paragraphs using TinyASR's tiny 700 KB paragraph model — downloaded automatically right next to the voice pack.
-- **One-click OpenCode switch in the tray.** Want instant raw speed for quick messages, or polished LLM cleanup for emails and specs? Toggle **OpenCode post-processing** straight from the system tray without digging into Settings.
-- **Built-in `?` help right next to TinyASR.** One click opens the TinyASR guide and pack reference on [vibeforma.pro/models/#tinyasr](https://vibeforma.pro/models/#tinyasr).
+- **Meet TinyASR (Telegram) — your new instant local engine.** Speak, let go of the hotkey, and watch clean, punctuated text land at your cursor in **~0.10 s** — no GPU, no PyTorch, no gigabyte downloads. The `en-ru-uk` pack weighs just **31.9 MiB**, wakes up in **0.15 s**, runs up to **~100× realtime on a regular CPU**, and handles mixed Russian + English speech smoothly.
+- **Automatic paragraphs for long thoughts (`tinypar`).** Long dictations and file transcriptions split naturally into readable paragraphs using TinyASR's tiny 700 KB paragraph model — downloaded automatically right next to the voice pack.
+- **One-click OpenCode switch in the tray.** Toggle **OpenCode post-processing** straight from the system tray without opening Settings.
+- **Built-in `?` help right next to TinyASR.** One click opens [vibeforma.pro/models/#tinyasr](https://vibeforma.pro/models/#tinyasr).
 
 ### Earlier in v0.7.4
 
-- **Copy a screenshot with or without the mic.** The annotation editor toolbar now offers **✓ Copy** (`Enter`) to paste the screenshot directly without starting a recording (or leave it in the clipboard if focus moved) and **🎤 With mic** (`Ctrl+Enter`) for the screenshot + voice dictation flow.
-- **No leaked screenshot after cancel or silence.** Pressing `Esc` or finishing with no speech clears the pending capture so it never attaches to the next dictation.
-
-### Earlier in v0.7.3
-
-`v0.7.3` hardens the 0.7 line on top of the new dark Settings, live system telemetry, one-click engine switching and a draggable screenshot editor (v0.7.1 and v0.7.2):
-
-- **No more silent hangs.** A failed model download, a stalled mirror, a broken status check or a damaged `config.json` now end in a visible message (an unreadable config is copied to `config.json.corrupt` first).
-- **Safer defaults.** Bare keys can no longer be a global hotkey, screenshot clean-up only touches its own captures, turning history off asks first, and multi-format file jobs write all files or none.
-- **Voice commands in sync.** "Format this as a prompt" is a documented direct prompt trigger (with its Russian counterpart), and the help lists exactly what the recognizer accepts in each language.
-
-**Introduced in v0.7.0:**
-
-`v0.7.0` turned VibeForma into a more scriptable, navigable, and visually cohesive Windows voice workspace:
-
-- **Unified CLI (`app/vibeforma.cmd`).** Adds a single launcher entrypoint supporting `--start`, `--stop`, and `meetings list|show|chapters|search|export|start|pause|resume|stop|status` alongside the existing pipe and file-transcription flags.
-- **Custom `stdin -> stdout` text transforms.** Run any local filter globally or per app profile with `VF_PROCESS`, `VF_WINDOW`, `VF_LANG`, and `VF_ENGINE` passed in the environment and safe fallback to the original text on failure.
-- **Strict 1:1 EN/RU voice commands & prompt triggers.** Balances trigger parity (`4+4` generic, `6+6` prompt, `5+5` self-corrections, `4+4` list families, `6+6` presets) and adds a dedicated **Voice commands** tab with an `actions` editor.
-- **Local JSONL phrase archive & richer Statistics.** Opt-in JSONL archive (`monthly`/`single`, `30d`/`90d`/`365d`/`forever` retention, `raw_text`, `MD`/`TXT`/`CSV` export) plus Statistics `30d`/`90d`/`All` views, **Open `stats.json`**, and **Export CSV**.
-- **Inline help & grouped Settings sidebar.** Adds 48 inline `?` online-help links pointing dynamically to RU/EN pages on `vibeforma.pro` and organizes all 12 Settings tabs into a grouped 4-block sidebar.
-- **Redesigned annotation overlay & one-click window capture.** Refreshes the drawing overlay (`2/4/7 px` strokes, round swatches, pill buttons, shortcut strip) and adds **one-click window capture** via `DWMWA_EXTENDED_FRAME_BOUNDS`.
-- **Polished Meetings HUD & new app icon.** Upgrades the translucent Meetings HUD (`Segoe UI`, `?` help button, `5 px` scrollbar, bordered bottom pills) and introduces a new orbital app and tray icon.
+- **Copy a screenshot with or without the mic.** The annotation toolbar offers **✓ Copy** (`Enter`) to paste directly without recording and **🎤 With mic** (`Ctrl+Enter`) for screenshot + dictation; `Esc` or silence clears the pending capture.
 
 See [CHANGELOG.md](CHANGELOG.md) or [vibeforma.pro/changelog](https://vibeforma.pro/changelog/) for the full release history.
 
@@ -101,7 +80,7 @@ See [CHANGELOG.md](CHANGELOG.md) or [vibeforma.pro/changelog](https://vibeforma.
 | **Search + CLI + 8 MCP tools** | Full-text meeting search (exact phrase, RU/EN prefix stemming, fuzzy match, `--since`/`--from`/`--to`), unified `app/vibeforma.cmd` CLI (`--start`/`--stop`/`meetings`), standalone `meetings_cli.py`, and 8 stdio MCP tools (3 transcription + 5 offline-safe read-only Meetings tools). |
 | **OpenCode Go, voice commands & transforms** | Opt-in loopback integration with OpenCode V2 (`service.json`, `opencode-go` priority, `opencode_min_words`, local style guide, fail-open). Strict 1:1 EN/RU voice commands & direct prompt triggers with a **Voice commands** tab and `actions` editor, plus global/per-app `stdin -> stdout` text transforms (`VF_PROCESS`/`VF_WINDOW`/`VF_LANG`/`VF_ENGINE`, safe fallback). |
 | **VoiceStudio external ASR** | Point `external_asr_url` at VoiceStudio (`http://127.0.0.1:3900`) or any OpenAI-compatible ASR server to share models and VRAM; `--external-asr-url` skips downloading local Whisper weights during install. |
-| **Two pinned HTTP API channels** | Off by default, loopback-only (`127.0.0.1`) with token auth. Exposes `/v1` (active engine), `/whisper/v1` (always Whisper), and `/gigaam/v1` (always GigaAM) with `/health`, `/capabilities`, `/v1/audio/transcriptions`, and `/jobs`. |
+| **Three pinned HTTP API channels** | Off by default, loopback-only (`127.0.0.1`) with token auth. Exposes `/v1` (active engine), `/whisper/v1` (Whisper), `/gigaam/v1` (GigaAM), and `/tinyasr/v1` (TinyASR) with `/health`, `/capabilities`, `/v1/audio/transcriptions`, and `/jobs`. |
 | **File & folder batch transcription** | Audio and video files go through the same engine (`mp4`, `mkv`, `mov`, `webm`, `mp3`, `wav`, `m4a`, `m4b`, `ogg`, `flac`) via PyAV (no external ffmpeg) into `TXT`, `JSON`, `SRT`, or `VTT`. Recursive folder batches mirror the directory tree; files >= 60 s run batched with dictation priority. |
 | **Dictionary, archive & stats** | Terms fed into `hotwords` and longest-match replacements, spoken snippet expansions, opt-in `history.jsonl` (last 100 takes) + `history_audio` (200 MiB cap), local JSONL phrase archive (`monthly`/`single`, `30d`/`90d`/`365d`/`forever`, `raw_text`, `MD`/`TXT`/`CSV` export), and Statistics (`30d`/`90d`/`All`, Open `stats.json`, Export CSV). |
 | **Security & verified updates** | Background checks every 2 h (configurable / disableable), `SHA256SUMS` verification for archives and `install.ps1`, HTTPS-only redirects, `uninstall.cmd --remove-data` / `--keep-data`, and built-in `--doctor` diagnostics. |
