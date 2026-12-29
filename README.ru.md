@@ -8,6 +8,7 @@
 
 <p align="center">
   <strong>Говорите на Windows — чистый текст появляется прямо у курсора.</strong><br>
+  Три локальные голосовые модели на борту: <strong>Telegram (TinyASR)</strong>, <strong>GigaAM</strong> и <strong>Whisper</strong>.<br>
   Локально, с русским в приоритете, бесплатно и под лицензией MIT. Без облака, аккаунта и телеметрии.
 </p>
 
@@ -28,6 +29,7 @@
   <a href="https://vibeforma.pro/ru/">Сайт</a> ·
   <a href="https://vibeforma.pro/ru/introduction/">Документация</a> ·
   <a href="https://vibeforma.pro/ru/comparison/">Сравнение</a> ·
+  <a href="https://github.com/FormaMindPro/dsh-vibeforma">Плагин DeepSeek-Harness</a> ·
   <a href="https://github.com/FormaMindPro/vibeforma/releases">Релизы</a> ·
   <a href="https://github.com/FormaMindPro/vibeforma/issues">Ошибки</a>
 </p>
@@ -50,7 +52,7 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 - **Три локальных движка: GigaAM, Whisper и TinyASR (Telegram).** **GigaAM v4** (`v4_rnnt` / `v4_ctc`, быстрый русский и английский на CPU) и **Multilingual-v2** (21 язык), **faster-whisper** (~99 языков, CUDA float16 или CPU int8) и ультралёгкий **TinyASR** (INT4 Zipformer, пакет `en-ru-uk` всего 31.9 МиБ, до ~100× realtime на CPU без PyTorch и GPU). Точное закрепление языка не даёт модели гадать и путать алфавит.
 - **Удобство Windows без лишнего шума.** Вставка `Shift+Insert` не зависит от раскладки, проверка фокуса удерживает черновик в панели при смене окна, буфер восстанавливается, текст исключается из истории буфера Windows, есть high-DPI, трей и запись в «Параметры → Приложения».
 - **Встречи без бота.** Локальная двухпотоковая запись микрофона (`Вы`) и системного звука (`Они`) через WASAPI loopback, портретная панель с двумя уровнями, поиск на RU/EN и экспорт Markdown, SRT или VTT — никаких календарных ботов в звонке.
-- **Для ИИ-агентов и разработчиков.** Единый CLI `vibeforma.cmd`, управление по именованному каналу, автономный `meetings_cli.py`, **8 MCP-инструментов** по stdio, OpenAI-совместимый HTTP API (`/v1`, `/whisper/v1`, `/gigaam/v1`, `/tinyasr/v1`), опциональный клиент постобработки **OpenCode V2** (с быстрым тумблером в трее), пользовательские фильтры `stdin -> stdout` и слот внешнего ASR **VoiceStudio**.
+- **Для ИИ-агентов и разработчиков.** Нативная интеграция с **DeepSeek-Harness** через open-source плагин [**FormaMindPro/dsh-vibeforma**](https://github.com/FormaMindPro/dsh-vibeforma) (`@formamindpro/dsh-vibeforma` — микрофон в чате и транскрибация аудио/видео прямо в DSH), а также единый CLI `vibeforma.cmd`, управление по именованному каналу, автономный `meetings_cli.py`, **8 MCP-инструментов** по stdio, OpenAI-совместимый HTTP API (`/v1`, `/whisper/v1`, `/gigaam/v1`, `/tinyasr/v1`), опциональный клиент постобработки **OpenCode V2** (с быстрым тумблером в трее), пользовательские фильтры `stdin -> stdout` и слот внешнего ASR **VoiceStudio**.
 
 ---
 

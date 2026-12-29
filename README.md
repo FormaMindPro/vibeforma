@@ -8,6 +8,7 @@
 
 <p align="center">
   <strong>Speak on Windows — clean text lands right at your cursor.</strong><br>
+  Three local speech models on board: <strong>Telegram (TinyASR)</strong>, <strong>GigaAM</strong>, and <strong>Whisper</strong>.<br>
   Local, Russian-first, free &amp; MIT. No cloud, no account, no telemetry.
 </p>
 
@@ -28,6 +29,7 @@
   <a href="https://vibeforma.pro">Website</a> ·
   <a href="https://vibeforma.pro/introduction/">Docs</a> ·
   <a href="https://vibeforma.pro/comparison/">Comparison</a> ·
+  <a href="https://github.com/FormaMindPro/dsh-vibeforma">DeepSeek-Harness Plugin</a> ·
   <a href="https://github.com/FormaMindPro/vibeforma/releases">Releases</a> ·
   <a href="https://github.com/FormaMindPro/vibeforma/issues">Issues</a>
 </p>
@@ -50,7 +52,7 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 - **Three local engines: GigaAM, Whisper, and TinyASR (Telegram).** Run **GigaAM v4** (`v4_rnnt` / `v4_ctc`, CPU-fast Russian & English) or **Multilingual-v2** (21 languages), **faster-whisper** (~99 languages, CUDA float16 or CPU int8), and ultra-lightweight **TinyASR** (INT4 Zipformer, ~32 MiB `en-ru-uk` pack, ~100× realtime on CPU with no PyTorch or CUDA). Exact language pinning stops models from randomly guessing the wrong script.
 - **Zero-clutter Windows ergonomics.** Layout-independent `Shift+Insert` paste, focus-change protection (draft waits in the panel instead of pasting into the wrong window), clipboard restore, Windows Clipboard History exclusion, high-DPI UI, tray icon, and a Settings > Apps entry.
 - **Meetings without a bot.** Capture your mic (`You`) and system audio (`Them`) locally via WASAPI loopback, monitor live dual meters in the portrait Meetings HUD, search transcripts in RU/EN, and export Markdown, SRT, or VTT — no calendar bot invited to the call.
-- **Built for AI agents & developers.** Ships with a unified `vibeforma.cmd` CLI, named-pipe control, standalone `meetings_cli.py`, **8 MCP tools** over stdio, OpenAI-compatible HTTP endpoints (`/v1`, `/whisper/v1`, `/gigaam/v1`, `/tinyasr/v1`), an optional **OpenCode V2** post-ASR rewrite client (with one-click tray toggle), custom `stdin -> stdout` text transforms, and a **VoiceStudio** external ASR slot.
+- **Built for AI agents & developers.** Native **DeepSeek-Harness** integration via the open-source plugin [**FormaMindPro/dsh-vibeforma**](https://github.com/FormaMindPro/dsh-vibeforma) (`@formamindpro/dsh-vibeforma`, adds live mic dictation and audio/video tools straight into DSH chat), plus a unified `vibeforma.cmd` CLI, named-pipe control, standalone `meetings_cli.py`, **8 MCP tools** over stdio, OpenAI-compatible HTTP endpoints (`/v1`, `/whisper/v1`, `/gigaam/v1`, `/tinyasr/v1`), an optional **OpenCode V2** post-ASR rewrite client (with one-click tray toggle), custom `stdin -> stdout` text transforms, and a **VoiceStudio** external ASR slot.
 
 ---
 
