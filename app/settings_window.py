@@ -218,6 +218,8 @@ def engine_accel_label(cfg, torch_cuda=None, cuda_devices=None):
         if torch_cuda is None:
             torch_cuda = cuda_available()
         return "CUDA" if torch_cuda else "CPU"
+    if engine == engine_catalog.TINYASR:
+        return "CPU"
     if cuda_devices is None:
         cuda_devices = whisper_cuda_devices()
     wanted = str(cfg.get("device") or "").strip().lower()
@@ -234,6 +236,14 @@ GIGAAM_HEADER_NAMES = {
     "v4_ctc": "GigaAM 4 \u00b7 CTC",
     # The third checkpoint: the header names it, never "GigaAM 4".
     "multilingual_v2_rnnt": "GigaAM Multilingual-v2 \u00b7 RNNT",
+}
+TINYASR_HEADER_NAMES = {
+    "en-ru-uk": "TinyASR \u00b7 EN/RU/UK",
+    "en-es-it-pt": "TinyASR \u00b7 EN/ES/IT/PT",
+    "fr-de": "TinyASR \u00b7 FR/DE",
+    "zh": "TinyASR \u00b7 ZH",
+    "ja": "TinyASR \u00b7 JA",
+    "ko": "TinyASR \u00b7 KO",
 }
 WHISPER_HEADER_NAMES = {
     "large-v3-turbo": "Whisper \u00b7 Large 3 Turbo",
@@ -256,6 +266,9 @@ def header_model_name(cfg):
     if engine == engine_catalog.GIGAAM:
         name = str(cfg.get("gigaam_model") or "").strip()
         return GIGAAM_HEADER_NAMES.get(name, "GigaAM 4")
+    if engine == engine_catalog.TINYASR:
+        name = str(cfg.get("tinyasr_model") or "").strip()
+        return TINYASR_HEADER_NAMES.get(name, "TinyASR")
     name = str(cfg.get("model") or "").strip() or DEFAULT_MODEL
     if name in WHISPER_HEADER_NAMES:
         return WHISPER_HEADER_NAMES[name]
@@ -277,6 +290,12 @@ def model_on_disk(name, engine=None):
         try:
             import asr_gigaam
             return asr_gigaam.weights_ready(value)
+        except Exception:  # noqa: BLE001 - no package, no weights
+            return False
+    if engine == engine_catalog.TINYASR:
+        try:
+            import asr_tinyasr
+            return asr_tinyasr.weights_ready(value)
         except Exception:  # noqa: BLE001 - no package, no weights
             return False
     folder = model_folders.folder_of(value)
@@ -683,8 +702,13 @@ class SettingsWindow:
                 if i18n.resolve(self.cfg).startswith("ru")
                 else "ACT"
             )
-        # Build two independent clickable cards (GigaAM and Whisper/VoiceStudio).
-        for idx, eid in enumerate((engine_catalog.GIGAAM, engine_catalog.WHISPER)):
+        # Build three independent clickable cards (GigaAM, Whisper/VoiceStudio, TinyASR).
+        header_engines = (
+            engine_catalog.GIGAAM,
+            engine_catalog.WHISPER,
+            engine_catalog.TINYASR,
+        )
+        for idx, eid in enumerate(header_engines):
             is_enabled = bool(choices.get(eid, True))
             self._header_engine_enabled[eid] = is_enabled
             card = tk.Frame(
@@ -694,10 +718,10 @@ class SettingsWindow:
             )
             card.pack(
                 side="left",
-                padx=(0, self._px(8) if idx == 0 else 0),
+                padx=(0, self._px(6) if idx < len(header_engines) - 1 else 0),
             )
             top_row = tk.Frame(card, bg=PILL_BG, cursor="hand2" if is_enabled else "arrow")
-            top_row.pack(padx=self._px(14), pady=(self._px(5), 0))
+            top_row.pack(padx=self._px(10), pady=(self._px(5), 0))
             title_lbl = tk.Label(
                 top_row, text="", font=HEADER_MODEL_FONT,
                 fg=PILL_FG, bg=PILL_BG,
@@ -716,7 +740,7 @@ class SettingsWindow:
                 fg=PILL_FACT_FG, bg=PILL_BG,
                 cursor="hand2" if is_enabled else "arrow",
             )
-            sub_lbl.pack(padx=self._px(14), pady=(0, self._px(5)))
+            sub_lbl.pack(padx=self._px(10), pady=(0, self._px(5)))
             self._header_engine_cards[eid] = (card, top_row, title_lbl, badge_lbl, sub_lbl)
             self._header_engine_btns[eid] = title_lbl
             for _w in (card, top_row, title_lbl, badge_lbl, sub_lbl):
@@ -734,11 +758,9 @@ class SettingsWindow:
                     lambda _e, e_id=eid: self._header_card_hover(e_id, False),
                     add="+",
                 )
-        active_id = (
-            engine_catalog.GIGAAM
-            if self._engine_code() == engine_catalog.GIGAAM
-            else engine_catalog.WHISPER
-        )
+        active_id = self._engine_code()
+        if active_id not in self._header_engine_cards:
+            active_id = engine_catalog.WHISPER
         _c, _tr, self.header_model, _b, self.header_fact = self._header_engine_cards[active_id]
         self._sync_header_engine_buttons()
         right = self._header_right = tk.Frame(inner, bg=head_bg)
@@ -788,6 +810,11 @@ class SettingsWindow:
             name = str(self.cfg.get("gigaam_model") or "").strip()
             title = GIGAAM_HEADER_NAMES.get(name, "GigaAM 4")
             dev = engine_accel_label({**self.cfg, "engine": engine_catalog.GIGAAM})
+            return title, f"{dev}  \u00b7  {lang_name}"
+        if eid == engine_catalog.TINYASR:
+            name = str(self.cfg.get("tinyasr_model") or "").strip()
+            title = TINYASR_HEADER_NAMES.get(name, "TinyASR")
+            dev = engine_accel_label({**self.cfg, "engine": engine_catalog.TINYASR})
             return title, f"{dev}  \u00b7  {lang_name}"
         ext_url = str(self.cfg.get("external_asr_url") or "").strip()
         if ext_url:
@@ -1624,17 +1651,25 @@ class SettingsWindow:
         """The checkpoint the config pins; the default when it names none."""
         return str(self.cfg.get("gigaam_model") or DEFAULTS["gigaam_model"])
 
+    def _tinyasr_model(self):
+        """The TinyASR pack the config pins; the default when it names none."""
+        return str(self.cfg.get("tinyasr_model")
+                   or DEFAULTS.get("tinyasr_model")
+                   or engine_catalog.DEFAULT_TINYASR_MODEL)
+
     def _language_model_names(self):
         """Row names straight from the catalogs: no per-model keys to ship.
 
         Whisper rows take the shipped ``models.desc.<id>`` blurbs, GigaAM
-        rows the shipped ``gigaam.model.<id>`` labels: the list
-        introduces no new name keys and shows no raw ids.
+        rows the shipped ``gigaam.model.<id>`` labels, TinyASR rows the
+        shipped ``tinyasr.model.<id>`` labels.
         """
         names = {}
         for entry in model_catalog.LANGUAGE_MODELS:
             if entry.engine == engine_catalog.GIGAAM:
                 names[entry.id] = self.tr("gigaam.model." + entry.id)
+            elif entry.engine == engine_catalog.TINYASR:
+                names[entry.id] = self.tr("tinyasr.model." + entry.id)
             else:
                 names[entry.id] = (
                     model_catalog.description(entry.id,
@@ -1659,8 +1694,12 @@ class SettingsWindow:
         lying on disk is marked. An empty value written by a delete marks
         nothing: the engine stays unavailable until a model is picked.
         """
-        key = ("model" if engine == engine_catalog.WHISPER
-               else "gigaam_model")
+        if engine == engine_catalog.WHISPER:
+            key = "model"
+        elif engine == engine_catalog.TINYASR:
+            key = "tinyasr_model"
+        else:
+            key = "gigaam_model"
         value = str(self.cfg.get(key) or "").strip()
         if value:
             for entry in model_catalog.for_engine(engine):
@@ -1694,7 +1733,8 @@ class SettingsWindow:
         box = tk.Frame(f, bg=BG)
         for engine, label_key in (
                 (engine_catalog.WHISPER, "model.pick_whisper"),
-                (engine_catalog.GIGAAM, "model.pick_gigaam")):
+                (engine_catalog.GIGAAM, "model.pick_gigaam"),
+                (engine_catalog.TINYASR, "model.pick_tinyasr")):
             row = tk.Frame(box, bg=BG)
             tk.Label(row, text=self.tr(label_key), font=("Segoe UI", 10),
                      fg=FG, bg=BG, width=18, anchor="w").pack(side="left")
@@ -1827,8 +1867,11 @@ class SettingsWindow:
 
     def _is_dictation_model(self, entry):
         """Whether this entry is the model the current dictation holds."""
-        if self._engine_code() == engine_catalog.GIGAAM:
+        eng = self._engine_code()
+        if eng == engine_catalog.GIGAAM:
             value = str(self.cfg.get("gigaam_model") or "")
+        elif eng == engine_catalog.TINYASR:
+            value = str(self.cfg.get("tinyasr_model") or "")
         else:
             value = str(self.cfg.get("model") or "")
         return value in (str(entry.id), str(entry.source))
@@ -1887,7 +1930,7 @@ class SettingsWindow:
             }
 
     def _sync_active_model_rows(self):
-        """Mirror the config into the two active-model rows of the tab."""
+        """Mirror the config into the active-model rows of the tab."""
         if hasattr(self, "v_model"):
             value = str(self.cfg.get("model", DEFAULT_MODEL) or "")
             if self.v_model.get() != value:
@@ -1895,6 +1938,7 @@ class SettingsWindow:
         if hasattr(self, "model_desc"):
             self._update_model_desc()
         self._refresh_gigaam_row()
+        self._refresh_tinyasr_row()
 
     def _on_language_model_pick(self, entry):
         """A pick in one dropdown: adopt a present model, fetch an absent one."""
@@ -1918,17 +1962,25 @@ class SettingsWindow:
         svc = getattr(self, "svc", None)
         engine = entry.engine
         if engine == self._engine_code():
-            setter = getattr(
-                svc, "set_model" if engine == engine_catalog.WHISPER
-                else "set_gigaam_model", None)
+            if engine == engine_catalog.WHISPER:
+                setter_name = "set_model"
+            elif engine == engine_catalog.TINYASR:
+                setter_name = "set_tinyasr_model"
+            else:
+                setter_name = "set_gigaam_model"
+            setter = getattr(svc, setter_name, None)
             if callable(setter):
                 try:
                     setter(entry.id)
                 except Exception as e:
                     self.log.exception("Model choice request: %s", e)
                 return
-        cfg_key = ("model" if engine == engine_catalog.WHISPER
-                   else "gigaam_model")
+        if engine == engine_catalog.WHISPER:
+            cfg_key = "model"
+        elif engine == engine_catalog.TINYASR:
+            cfg_key = "tinyasr_model"
+        else:
+            cfg_key = "gigaam_model"
         self.cfg[cfg_key] = entry.id
         apply = getattr(svc, "apply_settings", None)
         if callable(apply):
@@ -1992,6 +2044,7 @@ class SettingsWindow:
                 text=self._model_result_line(phase, p))
             self._refresh_language_models()
             self._refresh_gigaam_row()
+            self._refresh_tinyasr_row()
         except tk.TclError:
             pass
 
@@ -2037,6 +2090,7 @@ class SettingsWindow:
             text=self._delete_result_line(entry, result))
         self._refresh_language_models()
         self._refresh_gigaam_row()
+        self._refresh_tinyasr_row()
 
     def _delete_result_line(self, entry, result):
         """The refusal or the freed bytes, named on the row's status line."""
@@ -2090,11 +2144,14 @@ class SettingsWindow:
                     label += " \u2014 " + self.tr(reason)
                 entries.append((item.id, label, ok))
         language = self._cfg_language()
-        model = self._gigaam_ckpt()
         out = []
         for engine_id, label, enabled in entries:
+            eng_model = (
+                self._tinyasr_model() if engine_id == engine_catalog.TINYASR
+                else self._gigaam_ckpt()
+            )
             if enabled and not engine_catalog.supports_language(
-                    engine_id, language, model):
+                    engine_id, language, eng_model):
                 enabled = False
                 label += " \u2014 " + self.tr("engine.reason.language")
             out.append((engine_id, label, enabled))
@@ -2189,10 +2246,15 @@ class SettingsWindow:
         self._frame_key[self.gigaam_box] = "model"
         self.rows[self.gigaam_box] = 0
         self._build_gigaam_block(self.gigaam_box)
+        self.tinyasr_box = tk.Frame(f, bg=BG)
+        self._full(f, self.tinyasr_box)
+        self._frame_key[self.tinyasr_box] = "model"
+        self.rows[self.tinyasr_box] = 0
+        self._build_tinyasr_block(self.tinyasr_box)
         self._show_engine_model(self._engine_code())
 
     def _show_engine_model(self, engine=None):
-        """Grid only the chosen engine's model block; the other one hides.
+        """Grid only the chosen engine's model block; the others hide.
 
         The engine may be switched from the tray as well, so the caller passes
         the service's current engine when it polls.
@@ -2203,9 +2265,15 @@ class SettingsWindow:
         with contextlib.suppress(tk.TclError):
             if engine == engine_catalog.GIGAAM:
                 self.whisper_box.grid_remove()
+                self.tinyasr_box.grid_remove()
                 self.gigaam_box.grid()
+            elif engine == engine_catalog.TINYASR:
+                self.whisper_box.grid_remove()
+                self.gigaam_box.grid_remove()
+                self.tinyasr_box.grid()
             else:
                 self.gigaam_box.grid_remove()
+                self.tinyasr_box.grid_remove()
                 self.whisper_box.grid()
 
     def _build_whisper_model_block(self, f):
@@ -2328,6 +2396,57 @@ class SettingsWindow:
                 self.v_gigaam.set(name)
             self.gigaam_state.configure(text=state)
 
+    def _tinyasr_model_ids(self):
+        """The TinyASR model packs this product offers."""
+        return [str(name) for name in engine_catalog.TINYASR_MODELS]
+
+    def _tinyasr_label(self, code):
+        """The localized label for a stored TinyASR model id."""
+        for label, value in self._tinyasr_by_name.items():
+            if value == code:
+                return label
+        if self._tinyasr_by_name:
+            return next(iter(self._tinyasr_by_name))
+        return str(code)
+
+    def _build_tinyasr_block(self, f):
+        """TinyASR's active pack: its name, state and availability."""
+        self._head(f, self.tr("settings.tinyasr_g"), help_key="model_manager")
+        self._tinyasr_by_name = {
+            self.tr("tinyasr.model." + name): name
+            for name in self._tinyasr_model_ids()
+        }
+        self.tinyasr_name = tk.Label(f, text="", font=("Segoe UI", 10),
+                                     fg=FG, bg=BG, anchor="w",
+                                     wraplength=self._px(400), justify="left")
+        self._full(f, self.tinyasr_name)
+        self._note(f, self.tr("settings.note_tinyasr_model"))
+        self.v_tinyasr = tk.StringVar(value="")
+        self.tinyasr_state = tk.Label(f, text="", font=("Segoe UI", 9),
+                                      fg=DIM, bg=BG, wraplength=self._px(400),
+                                      justify="left", anchor="w")
+        self._full(f, self.tinyasr_state)
+        self._tinyasr_drawn = self._tinyasr_model()
+        self._refresh_tinyasr_row()
+
+    def _refresh_tinyasr_row(self):
+        """The active TinyASR pack's name and state follow the config."""
+        if not hasattr(self, "tinyasr_name"):
+            return
+        raw = self.cfg.get("tinyasr_model")
+        if "tinyasr_model" in self.cfg and not str(raw or "").strip():
+            name = ""
+            state = self.tr("settings.tinyasr_not_selected")
+        else:
+            pinned = str(raw or self._tinyasr_model())
+            name = self._tinyasr_label(pinned)
+            state = self.tr(model_state_key(pinned, engine_catalog.TINYASR))
+        with contextlib.suppress(tk.TclError):
+            self.tinyasr_name.configure(text=name)
+            if self.v_tinyasr.get() != name:
+                self.v_tinyasr.set(name)
+            self.tinyasr_state.configure(text=state)
+
     def _sync_lang_button(self):
         """The menubutton shows the chosen language; the trace keeps it live."""
         if not hasattr(self, "lang_button"):
@@ -2352,36 +2471,50 @@ class SettingsWindow:
         if not hasattr(self, "lang_menu"):
             return
         self.lang_menu.delete(0, "end")
-        gigaam = self._engine_code() == engine_catalog.GIGAAM
-        model = self._gigaam_ckpt()
-        codes = (list(engine_catalog.gigaam_languages(model)) if gigaam
-                 else list(LANGS))
+        eng = self._engine_code()
+        gigaam = eng == engine_catalog.GIGAAM
+        tinyasr = eng == engine_catalog.TINYASR
+        if gigaam:
+            model = self._gigaam_ckpt()
+            codes = list(engine_catalog.gigaam_languages(model))
+        elif tinyasr:
+            model = self._tinyasr_model()
+            codes = list(engine_catalog.tinyasr_languages(model))
+        else:
+            model = self._gigaam_ckpt()
+            codes = list(LANGS)
         current = self._lang_code()
-        if gigaam and current and current not in codes:
+        if (gigaam or tinyasr) and current and current not in codes:
             codes.append(current)
+        blocked_key = ("settings.lang_blocked_tinyasr" if tinyasr
+                       else "settings.lang_blocked")
         for code in codes:
             display = LANG_NAMES.get(code, code)
-            if engine_catalog.supports_language(self._engine_code(), code,
-                                                model):
+            if engine_catalog.supports_language(eng, code, model):
                 mark = "\u2022  " if code == current else ""
                 self.lang_menu.add_command(
                     label=mark + display,
                     command=lambda c=code: self._pick_language(c))
             else:
                 self.lang_menu.add_command(
-                    label=display + " \u2014 " + self.tr("settings.lang_blocked"),
+                    label=display + " \u2014 " + self.tr(blocked_key),
                     state="disabled", foreground=DIM)
         self._refresh_lang_note()
-        self._gigaam_drawn = model
+        self._gigaam_drawn = self._gigaam_ckpt()
+        self._tinyasr_drawn = self._tinyasr_model()
 
     def _refresh_lang_note(self):
-        """The note under the language row, in the checkpoint's own words."""
+        """The note under the language row, in the engine's own words."""
         if not hasattr(self, "lang_note"):
             return
-        narrow = self._engine_code() == engine_catalog.GIGAAM
-        self.lang_note.configure(
-            text=self.tr("settings.note_lang_gigaam") if narrow
-            else self.tr("settings.note_recog"))
+        eng = self._engine_code()
+        if eng == engine_catalog.GIGAAM:
+            key = "settings.note_lang_gigaam"
+        elif eng == engine_catalog.TINYASR:
+            key = "settings.note_lang_tinyasr"
+        else:
+            key = "settings.note_recog"
+        self.lang_note.configure(text=self.tr(key))
 
     def _pick_language(self, code):
         """A menu choice: only a language the live checkpoint can take.
@@ -2389,8 +2522,10 @@ class SettingsWindow:
         The check follows the chosen checkpoint, not just the engine: kk
         reaches the row on Multilingual-v2 and never on v4.
         """
-        if not engine_catalog.supports_language(self._engine_code(), code,
-                                                self._gigaam_ckpt()):
+        eng = self._engine_code()
+        model = (self._tinyasr_model() if eng == engine_catalog.TINYASR
+                 else self._gigaam_ckpt())
+        if not engine_catalog.supports_language(eng, code, model):
             return
         self.v_lang.set(LANG_NAMES.get(code, code))
         self._build_lang_menu()
@@ -2423,13 +2558,16 @@ class SettingsWindow:
         self._refresh_language_models()
         if not changed:
             self._refresh_gigaam_row()
-            # The checkpoint can move while the engine stays GigaAM (a
-            # switch here or in the tray): the language set belongs to the
-            # checkpoint, so a moved one rebuilds the menu without an
-            # engine change.
-            if (engine == engine_catalog.GIGAAM
+            self._refresh_tinyasr_row()
+            # The checkpoint can move while the engine stays GigaAM or
+            # TinyASR (a switch here or in the tray): the language set
+            # belongs to the model, so a moved one rebuilds the menu.
+            if ((engine == engine_catalog.GIGAAM
                     and getattr(self, "_gigaam_drawn", None)
-                    != self._gigaam_ckpt()):
+                    != self._gigaam_ckpt())
+                    or (engine == engine_catalog.TINYASR
+                        and getattr(self, "_tinyasr_drawn", None)
+                        != self._tinyasr_model())):
                 self._build_lang_menu()
             return
         if str(self.v_engine.get()) != engine:
@@ -2447,6 +2585,7 @@ class SettingsWindow:
         self._build_lang_menu()
         self._refresh_lang_note()
         self._refresh_gigaam_row()
+        self._refresh_tinyasr_row()
 
     def _poll_dictation_rows(self):
         """Follow a switch made here or in the tray without closing the tab."""
@@ -3521,7 +3660,7 @@ class SettingsWindow:
             return found
         known = set(MODELS)
         for name in sorted(os.listdir(MODELS_DIR)):
-            if name.lower() == engine_catalog.GIGAAM:
+            if name.lower() in (engine_catalog.GIGAAM, engine_catalog.TINYASR):
                 continue
             path = os.path.join(MODELS_DIR, name)
             if not os.path.isdir(path):

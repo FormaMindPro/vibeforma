@@ -19,6 +19,7 @@ from typing import Any
 
 WHISPER = "whisper"
 GIGAAM = "gigaam"
+TINYASR = "tinyasr"
 DEFAULT_ENGINE = WHISPER
 # The checkpoints the package ships, and the languages each was trained for.
 # The set belongs to the checkpoint: v4 understands Russian and English, and
@@ -34,6 +35,23 @@ GIGAAM_MODEL_LANGUAGES: dict[str, tuple[str, ...]] = {
         "ro", "tk", "az", "tg", "de", "it", "nl", "pl", "pt", "tt",
     ),
 }
+TINYASR_MODELS = ("en-ru-uk", "en-es-it-pt", "fr-de", "zh", "ja", "ko")
+DEFAULT_TINYASR_MODEL = "en-ru-uk"
+TINYASR_MODEL_LANGUAGES: dict[str, tuple[str, ...]] = {
+    "en-ru-uk": ("en", "ru", "uk"),
+    "en-es-it-pt": ("en", "es", "it", "pt"),
+    "fr-de": ("fr", "de"),
+    "zh": ("zh",),
+    "ja": ("ja",),
+    "ko": ("ko",),
+}
+
+
+def tinyasr_languages(model_id: object = None) -> tuple[str, ...]:
+    """The languages one TinyASR model file takes; ``None`` means default."""
+    if model_id is None:
+        model_id = DEFAULT_TINYASR_MODEL
+    return TINYASR_MODEL_LANGUAGES.get(str(model_id), ())
 
 
 def gigaam_languages(model_id: object = None) -> tuple[str, ...]:
@@ -60,6 +78,7 @@ ENGINES = (
     # The default checkpoint's set; the loaded one decides at read time.
     Engine(GIGAAM, "engine.gigaam", gigaam_languages(),
            ("gigaam", "torch")),
+    Engine(TINYASR, "engine.tinyasr", tinyasr_languages(), ()),
 )
 
 
@@ -83,6 +102,11 @@ def probe(engine_id: str,
     engine = get(engine_id)
     if engine is None:
         return False, "engine.reason.unknown"
+    if engine.id == TINYASR and find is None:
+        import tinyasr_ffi
+        if not tinyasr_ffi.is_available():
+            return False, "engine.reason.tinyasr_dll_missing"
+        return True, ""
     finder = find if find is not None else importlib.util.find_spec
     for name in engine.requires:
         try:
@@ -110,6 +134,8 @@ def supports_language(engine_id: str, language: object,
     code = str(language or "").strip().lower()
     if engine.id == GIGAAM:
         return code in gigaam_languages(model)
+    if engine.id == TINYASR:
+        return code in tinyasr_languages(model)
     if not engine.languages:
         return True
     return code in engine.languages
@@ -132,8 +158,13 @@ def choose(cfg: dict[str, Any],
     ok, reason = probe(wanted)
     if not ok:
         return WHISPER, reason
+    model_for_engine = (
+        (cfg or {}).get("tinyasr_model")
+        if wanted == TINYASR
+        else (cfg or {}).get("gigaam_model")
+    )
     if not supports_language(wanted, (cfg or {}).get("language"),
-                             (cfg or {}).get("gigaam_model")):
+                             model_for_engine):
         return WHISPER, "engine.reason.language"
     return wanted, ""
 
@@ -154,6 +185,9 @@ def create(cfg: dict[str, Any], log: Any,
     if wanted == GIGAAM:
         import asr_gigaam
         return asr_gigaam.GigaAMEngine(cfg, log), reason
+    if wanted == TINYASR:
+        import asr_tinyasr
+        return asr_tinyasr.TinyASREngine(cfg, log), reason
     if str((cfg or {}).get("external_asr_url") or "").strip():
         import external_asr
         return external_asr.ExternalASREngine(cfg, log), reason

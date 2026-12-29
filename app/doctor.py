@@ -147,6 +147,32 @@ def _model_items(cfg, config_mod):
         return items
     engine = str(cfg.get("engine") or "").strip().lower()
     name = str(cfg.get("model") or "").strip()
+    if engine == "tinyasr":
+        try:
+            import tinyasr_ffi
+            dll_ok = tinyasr_ffi.is_available()
+        except Exception:  # noqa: BLE001 - absent DLL is a finding
+            dll_ok = False
+        if not dll_ok:
+            items.append((FAIL, "model", "tinyasr.dll is not available"))
+            return items
+        tinyasr_model = str(cfg.get("tinyasr_model") or "").strip()
+        if not tinyasr_model:
+            items.append((WARN, "model", "no TinyASR model configured"))
+            return items
+        try:
+            import model_files
+            ready = model_files.tinyasr_weights_ready(
+                tinyasr_model, str(config_mod.MODELS_DIR))
+        except Exception:  # noqa: BLE001 - absent model is a warning
+            ready = False
+        if ready:
+            items.append((OK, "model", "tinyasr/" + tinyasr_model
+                          + " (in the data folder)"))
+        else:
+            items.append((WARN, "model", "tinyasr/" + tinyasr_model
+                          + " is not on disk yet"))
+        return items
     if engine == "gigaam" and not name:
         gigaam_model = str(cfg.get("gigaam_model") or "").strip()
         if not gigaam_model:

@@ -106,6 +106,10 @@ class Tray:
                                   if service.state == "paused"
                                   else service.tr("tray.pause")),
                     self._on_pause),
+                pystray.MenuItem(
+                    lambda item: service.tr("tray.opencode"),
+                    self._on_toggle_opencode,
+                    checked=lambda item: bool(service.cfg.get("opencode_enabled"))),
                 pystray.Menu.SEPARATOR,
                 # pystray shows a submenu only when the action is a Menu
                 # instance; the Menu wraps a factory, so the content follows
@@ -175,10 +179,18 @@ class Tray:
         items.append(pystray.Menu.SEPARATOR)
         active = str(self.service.cfg.get("gigaam_model") or "")
         for entry in model_catalog.for_engine(engine_catalog.GIGAAM):
-            mark = "•  " if entry.id == active else ""
+            mark = "\u2022  " if entry.id == active else ""
             items.append(pystray.MenuItem(
                 mark + self.service.tr("gigaam.model." + entry.id),
                 lambda *a, n=entry.id: self.service.set_gigaam_model(n)))
+        if self.service.current_engine() == engine_catalog.TINYASR:
+            items.append(pystray.Menu.SEPARATOR)
+            active_tiny = str(self.service.cfg.get("tinyasr_model") or "")
+            for entry in model_catalog.for_engine(engine_catalog.TINYASR):
+                mark = "\u2022  " if entry.id == active_tiny else ""
+                items.append(pystray.MenuItem(
+                    mark + self.service.tr("tinyasr.model." + entry.id),
+                    lambda *a, n=entry.id: self.service.set_tinyasr_model(n)))
         return items
 
     def _engines_submenu(self):
@@ -202,6 +214,9 @@ class Tray:
 
     def _on_pause(self, icon, item):
         self.service.toggle_pause()
+
+    def _on_toggle_opencode(self, icon, item):
+        self.service.toggle_opencode()
 
     def _on_open_logs(self, icon, item):
         with contextlib.suppress(Exception):

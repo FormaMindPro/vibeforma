@@ -21,7 +21,7 @@ known-first-party = ["install", "uninstall"]
 [tool.mypy]
 python_version = "3.10"
 platform = "win32"
-files = ["app/vibeforma", "app/insert.py", "app/config.py", "app/engine_catalog.py", "app/asr_gigaam.py"]
+files = ["app/vibeforma", "app/insert.py", "app/config.py", "app/engine_catalog.py", "app/asr_gigaam.py", "app/tinyasr_ffi.py", "app/asr_tinyasr.py", "app/tinyasr_files.py"]
 strict = true
 follow_imports = "skip"
 ignore_missing_imports = true

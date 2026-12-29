@@ -79,6 +79,24 @@ LANGUAGE_MODELS: tuple[LanguageModel, ...] = tuple(
     LanguageModel("gigaam", "multilingual_v2_rnnt", 1.57,
                   engine_catalog.gigaam_languages("multilingual_v2_rnnt"),
                   "multilingual_v2_rnnt", bytes=1574887968),
+    LanguageModel("tinyasr", "en-ru-uk", 0.03,
+                  engine_catalog.tinyasr_languages("en-ru-uk"),
+                  "en-ru-uk", bytes=33400935),
+    LanguageModel("tinyasr", "en-es-it-pt", 0.03,
+                  engine_catalog.tinyasr_languages("en-es-it-pt"),
+                  "en-es-it-pt", bytes=32201841),
+    LanguageModel("tinyasr", "fr-de", 0.03,
+                  engine_catalog.tinyasr_languages("fr-de"),
+                  "fr-de", bytes=32274593),
+    LanguageModel("tinyasr", "zh", 0.04,
+                  engine_catalog.tinyasr_languages("zh"),
+                  "zh", bytes=37224448),
+    LanguageModel("tinyasr", "ja", 0.04,
+                  engine_catalog.tinyasr_languages("ja"),
+                  "ja", bytes=38764152),
+    LanguageModel("tinyasr", "ko", 0.04,
+                  engine_catalog.tinyasr_languages("ko"),
+                  "ko", bytes=37771646),
 )
 
 
@@ -108,6 +126,19 @@ def default_whisper() -> str:
 def default_gigaam() -> str:
     """The pre-ticked GigaAM checkpoint on any machine."""
     return engine_catalog.DEFAULT_GIGAAM_MODEL
+
+
+def default_tinyasr() -> str:
+    """The default TinyASR model pack on any machine."""
+    return engine_catalog.DEFAULT_TINYASR_MODEL
+
+
+def active_tinyasr(ids: list[str] | tuple[str, ...]) -> str:
+    """The active TinyASR model of a set: default when present, else first."""
+    known = [i for i in ids if (e := by_id(i)) is not None and e.engine == "tinyasr"]
+    if default_tinyasr() in known:
+        return default_tinyasr()
+    return known[0] if known else default_tinyasr()
 
 
 def active_whisper(ids: list[str] | tuple[str, ...]) -> str:

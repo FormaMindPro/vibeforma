@@ -1,3 +1,15 @@
+## 0.7.5 — 2026-12-29
+
+### Added
+- **TinyASR (Telegram) as the third local speech-recognition engine (`app/tinyasr/tinyasr.dll`, `app/tinyasr_ffi.py`, `app/asr_tinyasr.py`, `app/tinyasr_files.py`, `tools/build_tinyasr.py`).**
+  Runs quantized INT4 Zipformer models (Apache-2.0, ~30–38 MiB gzipped per language pack, zero Python dependencies, no PyTorch or CUDA required) natively on CPU across Python 3.10–3.14. Loads `en-ru-uk` (31.9 MiB) in ~0.15 s and decodes Russian/English speech up to ~100× realtime on CPU with built-in Silero VAD, punctuation, capitalization, word timestamps, streaming partials, and hotwords context biasing.
+- **Six downloadable TinyASR model packs (`app/model_catalog.py`, `app/model_files.py`, `app/model_store.py`).**
+  Adds `en-ru-uk` (default), `en-es-it-pt`, `fr-de`, `zh`, `ja`, and `ko` with automatic gzip streaming decompression and atomic install into `models/tinyasr/` without competing for Whisper/GigaAM disk slots.
+- **Third engine card in Settings, tray submenu, doctor check, and pinned `/tinyasr/v1` HTTP API (`app/settings_window.py`, `app/tray.py`, `app/doctor.py`, `app/vibeforma/api_engines.py`, `app/vibeforma/http_api.py`, `app/file_jobs.py`).**
+  Switch between GigaAM, Whisper, and TinyASR in one click; transcribe audio/video files with bounded ~2–3 MiB RAM; call `/tinyasr/v1` with `json`, `text`, `srt`, `vtt`, and `verbose_json`.
+- **One-click OpenCode post-processing toggle in the system tray (`app/tray.py`, `app/vibeforma/settings_ops.py`, locales).**
+  Quickly enable or disable OpenCode post-processing directly from the tray menu without opening Settings.
+
 ## 0.7.4 — 2026-12-22
 
 ### Added

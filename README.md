@@ -39,7 +39,7 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 <p align="center">
   <sub>Press <code>Ctrl+Alt+Space</code> in any app, speak, pause — clean text appears where your cursor is.<br>
-  <a href="https://vibeforma.pro"><strong>Explore vibeforma.pro →</strong></a> &nbsp;·&nbsp; <a href="#whats-new-in-v074"><strong>What's new in v0.7.4 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-vs-hex-anomalycohex--and-alternatives"><strong>Compare with Hex →</strong></a></sub>
+  <a href="https://vibeforma.pro"><strong>Explore vibeforma.pro →</strong></a> &nbsp;·&nbsp; <a href="#whats-new-in-v075"><strong>What's new in v0.7.5 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-vs-hex-anomalycohex--and-alternatives"><strong>Compare with Hex →</strong></a></sub>
 </p>
 
 ---
@@ -47,14 +47,19 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 ## Why VibeForma
 
 - **100% local & private.** Speech recognition runs on your GPU or CPU with zero cloud accounts, zero telemetry, and no audio leaving your machine. The network is touched only to download models and run optional update checks.
-- **Russian-first, 99-language capable.** Run **GigaAM v4** (`v4_rnnt` / `v4_ctc`, CPU-fast Russian & English) or **Multilingual-v2** (21 languages) side-by-side with **faster-whisper** (~99 languages, CUDA float16 or CPU int8). Exact language pinning stops models from randomly guessing the wrong script.
+- **Three local engines: GigaAM, Whisper, and TinyASR (Telegram).** Run **GigaAM v4** (`v4_rnnt` / `v4_ctc`, CPU-fast Russian & English) or **Multilingual-v2** (21 languages), **faster-whisper** (~99 languages, CUDA float16 or CPU int8), and ultra-lightweight **TinyASR** (INT4 Zipformer, ~32 MiB `en-ru-uk` pack, ~100× realtime on CPU with no PyTorch or CUDA). Exact language pinning stops models from randomly guessing the wrong script.
 - **Zero-clutter Windows ergonomics.** Layout-independent `Shift+Insert` paste, focus-change protection (draft waits in the panel instead of pasting into the wrong window), clipboard restore, Windows Clipboard History exclusion, high-DPI UI, tray icon, and a Settings > Apps entry.
 - **Meetings without a bot.** Capture your mic (`You`) and system audio (`Them`) locally via WASAPI loopback, monitor live dual meters in the portrait Meetings HUD, search transcripts in RU/EN, and export Markdown, SRT, or VTT — no calendar bot invited to the call.
-- **Built for AI agents & developers.** Ships with a unified `vibeforma.cmd` CLI, named-pipe control, standalone `meetings_cli.py`, **8 MCP tools** over stdio, OpenAI-compatible HTTP endpoints (`/v1`, `/whisper/v1`, `/gigaam/v1`), an optional **OpenCode V2** post-ASR rewrite client, custom `stdin -> stdout` text transforms, and a **VoiceStudio** external ASR slot.
+- **Built for AI agents & developers.** Ships with a unified `vibeforma.cmd` CLI, named-pipe control, standalone `meetings_cli.py`, **8 MCP tools** over stdio, OpenAI-compatible HTTP endpoints (`/v1`, `/whisper/v1`, `/gigaam/v1`, `/tinyasr/v1`), an optional **OpenCode V2** post-ASR rewrite client (with one-click tray toggle), custom `stdin -> stdout` text transforms, and a **VoiceStudio** external ASR slot.
 
 ---
 
-## What's new in v0.7.4
+## What's new in v0.7.5
+
+- **TinyASR (Telegram) — ultra-fast third local engine.** Adds quantized INT4 Zipformer models (`en-ru-uk` is just 31.9 MiB) powered by a standalone native `tinyasr.dll` with zero Python dependencies (no PyTorch or GPU needed). Loads in ~0.15 s and decodes up to ~100× realtime on CPU with punctuation, capitalization, word timestamps, streaming partials, hotwords context biasing, file mode, and a pinned `/tinyasr/v1` HTTP endpoint.
+- **One-click OpenCode toggle in the tray.** Enable or disable OpenCode post-processing straight from the system tray menu whenever you want instant raw speed vs. LLM cleanup.
+
+### Earlier in v0.7.4
 
 - **Copy a screenshot with or without the mic.** The annotation editor toolbar now offers **✓ Copy** (`Enter`) to paste the screenshot directly without starting a recording (or leave it in the clipboard if focus moved) and **🎤 With mic** (`Ctrl+Enter`) for the screenshot + voice dictation flow.
 - **No leaked screenshot after cancel or silence.** Pressing `Esc` or finishing with no speech clears the pending capture so it never attaches to the next dictation.

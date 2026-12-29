@@ -27,9 +27,10 @@ def _cfg(engine, language="en"):
 
 def test_registry_holds_whisper_and_gigaam():
     ids = [item.id for item in engine_catalog.ENGINES]
-    assert ids == ["whisper", "gigaam"]
+    assert ids == ["whisper", "gigaam", "tinyasr"]
     assert engine_catalog.DEFAULT_ENGINE == "whisper"
     assert engine_catalog.get("gigaam").languages == ("ru", "en")
+    assert engine_catalog.get("tinyasr").languages == ("en", "ru", "uk")
     assert engine_catalog.get("whisper").label_key == "engine.whisper"
 
 

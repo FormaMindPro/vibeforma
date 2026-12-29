@@ -25,9 +25,11 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCALES = ROOT / "app" / "locales"
 
 CATALOG_IDS = ["large-v3", "large-v3-turbo", "medium", "small",
-               "v4_rnnt", "v4_ctc", "multilingual_v2_rnnt"]
+               "v4_rnnt", "v4_ctc", "multilingual_v2_rnnt",
+               "en-ru-uk", "en-es-it-pt", "fr-de", "zh", "ja", "ko"]
 WHISPER_IDS = ["large-v3", "large-v3-turbo", "medium", "small"]
 GIGAAM_IDS = ["v4_rnnt", "v4_ctc", "multilingual_v2_rnnt"]
+TINYASR_IDS = ["en-ru-uk", "en-es-it-pt", "fr-de", "zh", "ja", "ko"]
 
 MANAGER_KEYS = ("model.manager_g", "model.manager_note", "model.size_gb",
                 "model.state_absent", "model.state_shared", "model.download",
@@ -36,6 +38,7 @@ MANAGER_KEYS = ("model.manager_g", "model.manager_note", "model.size_gb",
                 "model.already_on_disk", "model.delete_cache_only",
                 "model.download_failed", "model.absent_switch",
                 "model.pick_whisper", "model.pick_gigaam",
+                "model.pick_tinyasr",
                 "model.choose_entry", "model.others_g", "model.others_note",
                 "model.others_empty", "model.slot_taken_engine",
                 "model.slot_taken_two")

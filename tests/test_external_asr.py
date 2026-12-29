@@ -144,7 +144,7 @@ def test_config_defaults_and_catalog_swap() -> None:
     assert config.DEFAULTS["external_asr_url"] == ""
     assert config.DEFAULTS["external_asr_token"] == ""
     assert config.DEFAULTS["external_asr_model"] == ""
-    assert [e.id for e in engine_catalog.ENGINES] == ["whisper", "gigaam"]
+    assert [e.id for e in engine_catalog.ENGINES] == ["whisper", "gigaam", "tinyasr"]
 
     log = _FakeLog()
     engine, reason = engine_catalog.create(

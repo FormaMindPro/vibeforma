@@ -307,7 +307,7 @@ class FileJob:
     id: str
     source: str
     language: str = ""
-    engine: str = ""         # what runs it: whisper or gigaam
+    engine: str = ""         # what runs it: whisper, gigaam or tinyasr
     model: str = ""          # what the caller asked for (status only)
     engine_model: str = ""   # what actually ran; metadata reports this
     formats: list[str] = field(default_factory=list)
@@ -416,6 +416,13 @@ class FileJobs:
             if name not in engine_catalog.GIGAAM_MODELS:
                 raise ValueError(f"unknown gigaam model: {name}")
             return wanted, name, f"{engine_catalog.GIGAAM}/{name}"
+        if wanted == engine_catalog.TINYASR:
+            name = str(
+                model or self.cfg.get("tinyasr_model")
+                or engine_catalog.DEFAULT_TINYASR_MODEL).strip()
+            if name not in engine_catalog.TINYASR_MODELS:
+                raise ValueError(f"unknown tinyasr model: {name}")
+            return wanted, name, f"{engine_catalog.TINYASR}/{name}"
         if engine_catalog.get(wanted) is None:
             raise ValueError(f"unknown engine: {wanted}")
         import asr as asr_mod
@@ -951,7 +958,7 @@ class FileJobs:
                 and job.prompt):
             # GigaAM honors word timestamps and clip ranges; only the initial
             # prompt has no counterpart, and the job says so by name rather
-            # than pretending the option ran.
+            # than pretending the option ran. TinyASR supports all three.
             job.warnings.append("prompt_unavailable")
         try:
             limit = float(self.cfg.get("file_max_s") or 0.0)

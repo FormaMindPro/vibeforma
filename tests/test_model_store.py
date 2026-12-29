@@ -345,9 +345,11 @@ def test_language_models_mirror_the_engine_tables():
 
     gigaam = [e.id for e in model_catalog.for_engine("gigaam")]
     whisper = [e.id for e in model_catalog.for_engine("whisper")]
-    assert len(model_catalog.LANGUAGE_MODELS) == 7
+    tinyasr = [e.id for e in model_catalog.for_engine("tinyasr")]
+    assert len(model_catalog.LANGUAGE_MODELS) == 13
     assert gigaam == list(asr_gigaam.MODELS)
     assert gigaam == list(engine_catalog.GIGAAM_MODELS)
+    assert tinyasr == list(engine_catalog.TINYASR_MODELS)
     assert whisper == list(model_catalog.MODELS)
     for entry in model_catalog.for_engine("whisper"):
         assert entry.gb == model_catalog.MODEL_GB[entry.id]

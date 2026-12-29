@@ -82,7 +82,8 @@ def _pinned_route(path: str) -> tuple[str, str] | None:
     if len(parts) < 2:
         return None
     engine = parts[0].strip().lower()
-    if engine not in (api_engines.WHISPER, api_engines.GIGAAM):
+    if engine not in (api_engines.WHISPER, api_engines.GIGAAM,
+                      api_engines.TINYASR):
         return None
     if parts[1].strip().lower() != "v1":
         return None
@@ -92,7 +93,8 @@ def _pinned_route(path: str) -> tuple[str, str] | None:
 
 def _per_model_refusal(path: str, cfg: dict[str, Any],
                        ) -> api_engines.EngineRefusal | None:
-    """``/whisper/<model>/v1`` and ``/gigaam/<model>/v1`` name a model.
+    """``/whisper/<model>/v1``, ``/gigaam/<model>/v1`` and ``/tinyasr/<model>/v1``
+    name a model.
 
     The model is a setting: the answer is ``model_not_selectable``, whether
     the address asks for a transcription or a job. Anything else under those
@@ -102,7 +104,8 @@ def _per_model_refusal(path: str, cfg: dict[str, Any],
     if len(parts) < 3:
         return None
     engine = parts[0].strip().lower()
-    if engine not in (api_engines.WHISPER, api_engines.GIGAAM):
+    if engine not in (api_engines.WHISPER, api_engines.GIGAAM,
+                      api_engines.TINYASR):
         return None
     if parts[2].strip().lower() != "v1":
         return None
@@ -132,6 +135,19 @@ def _check_gigaam_language(language: str, cfg: dict[str, Any]) -> None:
         400, "engine_language_unsupported", api_engines.GIGAAM,
         "language",
         f"GigaAM {name} takes {', '.join(accepted)}: {language}")
+
+
+def _check_tinyasr_language(language: str, cfg: dict[str, Any]) -> None:
+    """Refuse a language the active TinyASR model was not trained for."""
+    name = api_engines.tinyasr_model(cfg)
+    if name and engine_catalog.supports_language(api_engines.TINYASR,
+                                                 language, name):
+        return
+    accepted = engine_catalog.tinyasr_languages(name)
+    raise api_engines.EngineRefusal(
+        400, "engine_language_unsupported", api_engines.TINYASR,
+        "language",
+        f"TinyASR {name} takes {', '.join(accepted)}: {language}")
 
 
 class _LoopbackServer(ThreadingHTTPServer):
@@ -1017,6 +1033,8 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                 registry.check()
                 if wanted == api_engines.GIGAAM:
                     _check_gigaam_language(gigaam_lang, cfg)
+                elif wanted == api_engines.TINYASR:
+                    _check_tinyasr_language(gigaam_lang, cfg)
             except api_engines.EngineRefusal as e:
                 # The refusal comes before the body is read: drain a small
                 # one so the named answer reaches the client, not a reset.
@@ -1070,7 +1088,8 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                                      "error": f"unusable WAV: {e}"})
                     return
                 text = registry.transcribe(
-                    audio, gigaam_lang if wanted == api_engines.GIGAAM
+                    audio, gigaam_lang
+                    if wanted in (api_engines.GIGAAM, api_engines.TINYASR)
                     else None)
                 self._json(200, {"text": text})
             except api_engines.EngineRefusal as e:
@@ -1132,6 +1151,12 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                 if wanted == api_engines.GIGAAM:
                     try:
                         _check_gigaam_language(gigaam_lang, cfg)
+                    except api_engines.EngineRefusal as e:
+                        self._json(e.status, e.payload())
+                        return
+                elif wanted == api_engines.TINYASR:
+                    try:
+                        _check_tinyasr_language(gigaam_lang, cfg)
                     except api_engines.EngineRefusal as e:
                         self._json(e.status, e.payload())
                         return
@@ -1261,12 +1286,41 @@ def start_http_api(cfg: dict[str, Any], svc: Any, log: Any,
                         else:
                             self._json(200, {"text": text})
                     else:
-                        segments = list(engine.transcribe_array(
-                            audio, duration, language=language or None,
-                            initial_prompt=prompt or None,
-                            temperature=temperature,
-                            word_timestamps=words_on,
-                            clip_timestamps=clip or None))
+                        if wanted == api_engines.TINYASR:
+                            if callable(
+                                    getattr(engine, "transcribe_array", None)):
+                                segments = list(engine.transcribe_array(
+                                    audio, duration, language=gigaam_lang,
+                                    initial_prompt=prompt or None,
+                                    temperature=temperature,
+                                    word_timestamps=words_on,
+                                    clip_timestamps=clip or None))
+                            elif getattr(engine, "model", None) is not None:
+                                import tinyasr_files
+                                adapter = tinyasr_files.TinyASRFiles(
+                                    engine, cfg, log)
+                                segments = list(adapter.transcribe_file(
+                                    tmp,
+                                    language=gigaam_lang,
+                                    word_timestamps=words_on,
+                                    initial_prompt=prompt or None,
+                                    clip_timestamps=clip or None,
+                                    max_s=max_sync_s()))
+                            else:
+                                text = str(engine.transcribe(
+                                    audio, verbose=False,
+                                    language=gigaam_lang))
+                                from transcript import Segment
+                                segments = (
+                                    [Segment(0.0, duration, text)]
+                                    if text else [])
+                        else:
+                            segments = list(engine.transcribe_array(
+                                audio, duration, language=language or None,
+                                initial_prompt=prompt or None,
+                                temperature=temperature,
+                                word_timestamps=words_on,
+                                clip_timestamps=clip or None))
                         meta = {"language": language,
                                 "model": str(
                                     getattr(engine, "model_name", "")

@@ -29,6 +29,11 @@ SHORT_NAMES = {
 DUAL_CHECKPOINTS = ("v4_rnnt", "multilingual_v2_rnnt")
 
 GIGAAM_DIR_NAME = "gigaam"
+TINYASR_DIR_NAME = "tinyasr"
+TINYASR_VAD_FILE = "silero_vad.onnx"
+TINYASR_URL_DIR = (
+    "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
+)
 # The Sber CDN the vendored package downloads from (``gigaam._URL_DIR``);
 # copied here so neither the installer nor the store has to import torch.
 GIGAAM_URL_DIR = "https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM"
@@ -90,6 +95,46 @@ def weights_ready(model_id: str, root: str | os.PathLike[str]) -> bool:
         return False
 
 
+def tinyasr_root(root: str | os.PathLike[str]) -> str:
+    """Where the TinyASR model files live under a models root."""
+    return os.path.join(str(root), TINYASR_DIR_NAME)
+
+
+def tinyasr_model_path(root: str | os.PathLike[str], model_id: str) -> str:
+    """The uncompressed .tzf path for a TinyASR model under root."""
+    return os.path.join(tinyasr_root(root), str(model_id).strip() + ".tzf")
+
+
+def tinyasr_vad_path(root: str | os.PathLike[str]) -> str:
+    """The uncompressed Silero VAD ONNX path shared by TinyASR models."""
+    return os.path.join(tinyasr_root(root), TINYASR_VAD_FILE)
+
+
+def tinyasr_weight_files(model_id: str) -> tuple[str, ...]:
+    """Files required on disk for a TinyASR model to be usable."""
+    return (str(model_id).strip() + ".tzf", TINYASR_VAD_FILE)
+
+
+def tinyasr_model_url(model_id: str) -> str:
+    """The gzipped .tzf.gz URL of one TinyASR model."""
+    return f"{TINYASR_URL_DIR}/{str(model_id).strip()}.tzf.gz"
+
+
+def tinyasr_vad_url() -> str:
+    """The gzipped Silero VAD ONNX URL shared by TinyASR models."""
+    return f"{TINYASR_URL_DIR}/{TINYASR_VAD_FILE}.gz"
+
+
+def tinyasr_weights_ready(model_id: str, root: str | os.PathLike[str]) -> bool:
+    """Whether both the .tzf model and silero_vad.onnx are present on disk."""
+    folder = tinyasr_root(root)
+    try:
+        return all(os.path.getsize(os.path.join(folder, name)) > 0
+                   for name in tinyasr_weight_files(model_id))
+    except OSError:
+        return False
+
+
 def whisper_dir(root: str | os.PathLike[str], model_id: str) -> str:
     """The CT2 folder of a Whisper model under a models root."""
     return os.path.join(str(root), str(model_id).replace("/", "--"))
@@ -139,6 +184,8 @@ def state(entry, root: str | os.PathLike[str]) -> str:
     """
     if entry.engine == "gigaam":
         return "on_disk" if weights_ready(entry.id, root) else "absent"
+    if entry.engine == "tinyasr":
+        return "on_disk" if tinyasr_weights_ready(entry.id, root) else "absent"
     folder = whisper_dir(root, entry.id)
     if os.path.isfile(os.path.join(folder, "model.bin")):
         return "on_disk"

@@ -397,10 +397,11 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         # the HTTP API the same cause, so a GigaAM-only install never hears
         # "the model is loading" for a model it does not have.
         self._file_mode_refusal = ""
-        # The file adapters of GigaAM: one per checkpoint over the
+        # The file adapters of GigaAM and TinyASR: one per model over the
         # slot's engine, so the queue never becomes a second holder of a
         # model the slot already replaced.
         self._file_gigaam: dict[str, Any] = {}
+        self._file_tinyasr: dict[str, Any] = {}
         self.pipe: Any = None
         self._last_file_outputs: list[str] = []
         self._running = True
@@ -1300,11 +1301,12 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                 unload()
         # A file adapter of this engine would otherwise keep the released
         # weights alive: the adapter cache goes with its engine.
-        holders = getattr(self, "_file_gigaam", None)
-        if isinstance(holders, dict):
-            for model in [name for name, held in holders.items()
-                          if held.engine is engine]:
-                holders.pop(model, None)
+        for attr in ("_file_gigaam", "_file_tinyasr"):
+            holders = getattr(self, attr, None)
+            if isinstance(holders, dict):
+                for model in [name for name, held in holders.items()
+                              if held.engine is engine]:
+                    holders.pop(model, None)
         del engine
         gc.collect()
 
@@ -1320,7 +1322,7 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         if (dictation is not None
                 and dictation is not getattr(self, "asr", None)
                 and str(getattr(dictation, "model_name", "") or "")
-                == f"{engine_catalog.GIGAAM}/{model_id}"):
+                == f"{engine_id}/{model_id}"):
             return dictation
         return None
 
@@ -1329,6 +1331,9 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         if engine_id == engine_catalog.GIGAAM:
             cfg = {**self.cfg, "engine": engine_catalog.GIGAAM,
                    "gigaam_model": model_id}
+        elif engine_id == engine_catalog.TINYASR:
+            cfg = {**self.cfg, "engine": engine_catalog.TINYASR,
+                   "tinyasr_model": model_id}
         else:
             cfg = {**self.cfg, "engine": engine_catalog.WHISPER,
                    "model": model_id}
@@ -1351,6 +1356,9 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             model = str(self.cfg.get("model") or "").strip()
             if not model and str(self.cfg.get("external_asr_url") or "").strip():
                 model = "external"
+        elif engine_id == engine_catalog.TINYASR:
+            model = str(self.cfg.get("tinyasr_model")
+                        or engine_catalog.DEFAULT_TINYASR_MODEL).strip()
         else:
             model = str(self.cfg.get("gigaam_model")
                         or engine_catalog.DEFAULT_GIGAAM_MODEL).strip()
@@ -2887,6 +2895,8 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                      or engine_catalog.DEFAULT_ENGINE).strip().lower()
         if wanted == engine_catalog.GIGAAM:
             return self._gigaam_file_engine(model_id)
+        if wanted == engine_catalog.TINYASR:
+            return self._tinyasr_file_engine(model_id)
         model = str(self.cfg.get("model") or "").strip()
         if not model and str(self.cfg.get("external_asr_url") or "").strip():
             model = "external"
@@ -2916,23 +2926,41 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         self._file_gigaam[model] = adapter
         return adapter
 
+    def _tinyasr_file_engine(self, model_id: str) -> Any:
+        """The TinyASR slot wrapped for the file queue; no silent download."""
+        import tinyasr_files
+        model = str(model_id or self.cfg.get("tinyasr_model")
+                    or engine_catalog.DEFAULT_TINYASR_MODEL).strip()
+        if not model_files.tinyasr_weights_ready(model, MODELS_DIR):
+            raise tinyasr_files.ModelUnavailable(model)
+        base = self.acquire(engine_catalog.TINYASR, model)
+        cached = self._file_tinyasr.get(model)
+        if cached is not None and cached.engine is base:
+            return cached
+        cfg = {**getattr(base, "cfg", {}), "tinyasr_model": model}
+        adapter = tinyasr_files.TinyASRFiles(base, cfg, self.log)
+        self._file_tinyasr[model] = adapter
+        return adapter
+
     def _has_file_engine(self) -> bool:
         """Whether some engine can take a file here.
 
-        Whisper decodes files directly; a GigaAM checkpoint this service
+        Whisper decodes files directly; a GigaAM or TinyASR model this service
         already runs (dictation holder or slot) does too through the
         adapter. Neither loaded means no file mode yet: the queue is not
         built for it, and a load on the way answers "still loading" instead
         of a refusal (which keeps its meaning for a Whisper-less install
-        that has no GigaAM either).
+        that has no optional engine either).
         """
         if getattr(self, "asr", None) is not None:
             return True
         holder = getattr(self, "dictation_asr", None)
         name = str(getattr(holder, "model_name", "") or "") if holder else ""
-        if name.startswith(engine_catalog.GIGAAM + "/"):
+        if name.startswith((engine_catalog.GIGAAM + "/",
+                            engine_catalog.TINYASR + "/")):
             return True
-        return bool(self.slot_model(engine_catalog.GIGAAM))
+        return bool(self.slot_model(engine_catalog.GIGAAM)
+                    or self.slot_model(engine_catalog.TINYASR))
 
     def start_file_mode(self) -> None:
         """Create the job queue once the model is ready; the pipe is older.
@@ -3005,6 +3033,8 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         engine = str(getattr(job, "engine", "") or "").strip().lower()
         if engine == engine_catalog.GIGAAM:
             return self.tr("file_mode.engine_gigaam")
+        if engine == engine_catalog.TINYASR:
+            return self.tr("engine.tinyasr")
         if engine == engine_catalog.WHISPER:
             return self.tr("engine.whisper")
         return ""
@@ -3549,25 +3579,26 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
         """
         return (str(self.cfg.get("model") or "").strip() == ""
                 and str(self.cfg.get("engine") or "").strip().lower()
-                == engine_catalog.GIGAAM)
+                in (engine_catalog.GIGAAM, engine_catalog.TINYASR))
 
     def _load_without_whisper(self) -> None:
-        """Startup on the loaded GigaAM checkpoint: no Whisper in the picture.
+        """Startup on the loaded optional engine: no Whisper in the picture.
 
         Nothing Whisper-shaped is built or looked up here - no ASR holder, no
         warm-up pass, no weights search - so the log stays free of Whisper
         lines. The recorder still needs its VAD, and the silero asset ships
-        inside faster-whisper, so even that costs no download. A GigaAM this
+        inside faster-whisper, so even that costs no download. An engine this
         install cannot run is a named error, never a reason to fetch Whisper:
         the config keeps the engine the person chose.
         """
-        self.log.info("Loading Silero VAD…")
+        self.log.info("Loading Silero VAD\u2026")
         from faster_whisper.vad import get_vad_model
         self.vad = get_vad_model()
+        configured = str(self.cfg.get("engine") or "").strip().lower()
         wanted, reason = engine_catalog.choose(self.cfg)
-        if wanted != engine_catalog.GIGAAM or reason:
+        if wanted != configured or reason:
             self.log.warning("Engine %s unavailable (%s) and no Whisper here",
-                             engine_catalog.GIGAAM, reason)
+                             configured, reason)
             self._set_state(STATE_ERROR)
             if self.tray:
                 self.tray.notify(self.tr("notify.engine_failed_no_whisper",
@@ -3575,10 +3606,14 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
             return
         self.log.info("Loading the %s dictation engine", wanted)
         try:
-            self.dictation_asr = self.acquire(
-                engine_catalog.GIGAAM,
-                str(self.cfg.get("gigaam_model")
-                    or engine_catalog.DEFAULT_GIGAAM_MODEL))
+            model_id = (
+                str(self.cfg.get("tinyasr_model")
+                    or engine_catalog.DEFAULT_TINYASR_MODEL)
+                if wanted == engine_catalog.TINYASR
+                else str(self.cfg.get("gigaam_model")
+                         or engine_catalog.DEFAULT_GIGAAM_MODEL)
+            )
+            self.dictation_asr = self.acquire(wanted, model_id)
         except Exception as e:  # no fallback: the refusal names what failed
             self.log.exception("Dictation engine failed to load: %s", e)
             self._set_state(STATE_ERROR)
@@ -3647,10 +3682,14 @@ class Service(HistoryActions, SettingsOps, UpdateActions, ModelUpdateActions):
                                       wanted)
                         # Through the slot: dictation, the API and
                         # the settings read one loaded model per engine.
-                        self.dictation_asr = self.acquire(
-                            engine_catalog.GIGAAM,
-                            str(self.cfg.get("gigaam_model")
-                                or engine_catalog.DEFAULT_GIGAAM_MODEL))
+                        model_id = (
+                            str(self.cfg.get("tinyasr_model")
+                                or engine_catalog.DEFAULT_TINYASR_MODEL)
+                            if wanted == engine_catalog.TINYASR
+                            else str(self.cfg.get("gigaam_model")
+                                     or engine_catalog.DEFAULT_GIGAAM_MODEL)
+                        )
+                        self.dictation_asr = self.acquire(wanted, model_id)
                 except Exception as e:  # dictation stays on Whisper
                     self.log.exception("Dictation engine failed to load: %s", e)
                     self.cfg["engine"] = engine_catalog.WHISPER

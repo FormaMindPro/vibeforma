@@ -20,6 +20,7 @@ name before a byte is fetched (``check_slot``).
 from __future__ import annotations
 
 import contextlib
+import gzip
 import hashlib
 import os
 import shutil
@@ -110,8 +111,11 @@ def check_slot(entry: model_catalog.LanguageModel, root: str) -> None:
             raise SlotTaken(
                 entry.engine, "engine_has_model", other.id,
                 f"delete {other.id} first")
-    if len(on_disk) >= 2:
-        holders = ", ".join(other.id for other in on_disk)
+    if entry.engine == "tinyasr":
+        return
+    heavy_on_disk = [other for other in on_disk if other.engine != "tinyasr"]
+    if len(heavy_on_disk) >= 2:
+        holders = ", ".join(other.id for other in heavy_on_disk)
         raise SlotTaken(
             entry.engine, "two_on_disk", holders,
             "delete one of them first")
@@ -147,6 +151,9 @@ def download(
             raise DownloadFailed(
                 f"no downloader was given for the Whisper model {entry.id}")
         return runner(entry, root, progress or {}, cancel)
+    if entry.engine == "tinyasr":
+        _download_tinyasr(entry, root, progress, cancel)
+        return "downloaded"
     _download_gigaam(entry, root, progress, cancel)
     return "downloaded"
 
@@ -176,6 +183,14 @@ def delete(
                 os.remove(path)
                 removed = True
         return removed
+    if entry.engine == "tinyasr":
+        if entry.id in active:
+            return False
+        path = model_files.tinyasr_model_path(root, entry.id)
+        if os.path.isfile(path):
+            os.remove(path)
+            return True
+        return False
     if entry.id in active or entry.source in active:
         return False
     folder = model_files.whisper_dir(root, entry.id)
@@ -238,6 +253,59 @@ def _download_gigaam(
             for name in model_files.weight_files(entry.id):
                 with contextlib.suppress(OSError):
                     os.remove(os.path.join(folder, name))
+        raise
+    shutil.rmtree(staging, ignore_errors=True)
+    _tick(progress, phase="done", name=entry.id,
+          done=counter["done"], total=counter["done"])
+
+
+def _download_tinyasr(
+    entry: model_catalog.LanguageModel,
+    root: str,
+    progress: dict[str, Any] | None,
+    cancel: threading.Event | None,
+) -> None:
+    """Download and gunzip a TinyASR .tzf model (and silero_vad.onnx if absent)."""
+    folder = model_files.tinyasr_root(root)
+    staging = os.path.join(folder, ".staging-" + entry.id)
+    shutil.rmtree(staging, ignore_errors=True)
+    counter = {"done": 0, "total": 0}
+    items: list[tuple[str, str]] = [
+        (model_files.tinyasr_model_url(entry.id), entry.id + ".tzf"),
+    ]
+    vad_path = model_files.tinyasr_vad_path(root)
+    if not (os.path.isfile(vad_path) and os.path.getsize(vad_path) > 0):
+        items.append((model_files.tinyasr_vad_url(), model_files.TINYASR_VAD_FILE))
+    try:
+        os.makedirs(staging, exist_ok=True)
+        for url, final_name in items:
+            _check_cancel(entry.id, cancel)
+            gz_path = os.path.join(staging, final_name + ".gz")
+            out_path = os.path.join(staging, final_name)
+            _stream(url, gz_path, entry, progress, cancel, counter)
+            _check_cancel(entry.id, cancel)
+            try:
+                with gzip.open(gz_path, "rb") as src, open(out_path, "wb") as dst:
+                    while True:
+                        _check_cancel(entry.id, cancel)
+                        block = src.read(CHUNK)
+                        if not block:
+                            break
+                        dst.write(block)
+            except OSError as exc:
+                raise DownloadFailed(
+                    f"TinyASR {entry.id}: decompress failed ({exc})"
+                ) from exc
+            with contextlib.suppress(OSError):
+                os.remove(gz_path)
+        os.makedirs(folder, exist_ok=True)
+        for _url, final_name in items:
+            os.replace(os.path.join(staging, final_name),
+                       os.path.join(folder, final_name))
+        if not model_files.tinyasr_weights_ready(entry.id, root):
+            raise DownloadFailed(f"TinyASR {entry.id} landed incomplete")
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
         raise
     shutil.rmtree(staging, ignore_errors=True)
     _tick(progress, phase="done", name=entry.id,

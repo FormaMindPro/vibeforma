@@ -10,7 +10,7 @@ from typing import Any
 import dictionary
 import snippets
 
-VERSION = "0.7.4"
+VERSION = "0.7.5"
 
 SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
 # The service folder holds run.cmd and main.py both in a source checkout
@@ -117,8 +117,9 @@ DEFAULTS = {
     "model_folders": [],
     # Dictation engine: whisper is shipped; gigaam is optional and
     # present only where its package and torch are installed.
-    "engine": "whisper",                # whisper | gigaam
+    "engine": "whisper",                # whisper | gigaam | tinyasr
     "gigaam_model": "v4_rnnt",          # checkpoint id, see engine_catalog.GIGAAM_MODELS
+    "tinyasr_model": "en-ru-uk",        # model id, see engine_catalog.TINYASR_MODELS
     # Optional external OpenAI-compatible ASR (e.g. VoiceStudio on
     # http://127.0.0.1:3900) used in place of local faster-whisper weights.
     "external_asr_url": "",

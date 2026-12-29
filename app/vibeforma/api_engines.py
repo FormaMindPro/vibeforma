@@ -26,6 +26,7 @@ from collections.abc import Callable
 from typing import Any
 
 import asr_gigaam
+import asr_tinyasr
 import config
 import engine_catalog
 import model_catalog
@@ -35,13 +36,16 @@ from config import LANGS
 
 WHISPER = engine_catalog.WHISPER
 GIGAAM = engine_catalog.GIGAAM
+TINYASR = engine_catalog.TINYASR
 WHISPER_FORMATS = ("json", "text", "srt", "vtt", "verbose_json")
 GIGAAM_FORMATS = ("json", "text")
+TINYASR_FORMATS = ("json", "text", "srt", "vtt", "verbose_json")
 
 # Module-level seams: the tests replace these without importing torch or the
 # GigaAM package itself, and without touching a real models folder.
 probe = engine_catalog.probe
 weights_ready = asr_gigaam.weights_ready
+tinyasr_weights_ready = asr_tinyasr.weights_ready
 whisper_folder_ready = model_store.whisper_folder_ready
 
 
@@ -70,6 +74,22 @@ def gigaam_supports(cfg: dict[str, Any], language: object) -> bool:
                                             gigaam_model(cfg))
 
 
+def tinyasr_model(cfg: dict[str, Any]) -> str:
+    """The TinyASR model the config keeps active; "" when none is chosen."""
+    return str(cfg.get("tinyasr_model") or "").strip()
+
+
+def tinyasr_languages(cfg: dict[str, Any]) -> tuple[str, ...]:
+    """The languages the configured TinyASR model takes."""
+    return engine_catalog.tinyasr_languages(tinyasr_model(cfg))
+
+
+def tinyasr_supports(cfg: dict[str, Any], language: object) -> bool:
+    """Whether the configured TinyASR model takes this language."""
+    return engine_catalog.supports_language(TINYASR, language,
+                                            tinyasr_model(cfg))
+
+
 def active_engine(cfg: dict[str, Any]) -> str:
     """The dictation engine a request runs on: ``cfg.engine``, empty is Whisper.
 
@@ -81,8 +101,11 @@ def active_engine(cfg: dict[str, Any]) -> str:
 
 def active_model(engine_id: str, cfg: dict[str, Any]) -> str:
     """The model the config keeps active for one engine; "" when none."""
-    if str(engine_id or "").strip().lower() == GIGAAM:
+    wanted = str(engine_id or "").strip().lower()
+    if wanted == GIGAAM:
         return gigaam_model(cfg)
+    if wanted == TINYASR:
+        return tinyasr_model(cfg)
     return str(cfg.get("model") or "").strip()
 
 
@@ -104,7 +127,11 @@ def pair_for(cfg: dict[str, Any], engine_id: str = "") -> tuple[str, str]:
     return wanted, active_model(wanted, cfg)
 
 
-PINNED_PATHS = {WHISPER: "/whisper/v1", GIGAAM: "/gigaam/v1"}
+PINNED_PATHS = {
+    WHISPER: "/whisper/v1",
+    GIGAAM: "/gigaam/v1",
+    TINYASR: "/tinyasr/v1",
+}
 
 
 def entry_path(engine_id: str) -> str:
@@ -129,9 +156,22 @@ def _weights_on_disk(model: str) -> bool:
         return False
 
 
+def _tinyasr_weights_on_disk(model: str) -> bool:
+    """Whether this TinyASR model and Silero VAD are already on disk."""
+    try:
+        return bool(tinyasr_weights_ready(model))
+    except Exception:  # noqa: BLE001 - an unreadable folder is unavailable
+        return False
+
+
 def build_gigaam(cfg: dict[str, Any], log: Any) -> Any:
     """Build the GigaAM engine; a seam for the tests, one call per load."""
     return asr_gigaam.GigaAMEngine(cfg, log)
+
+
+def build_tinyasr(cfg: dict[str, Any], log: Any) -> Any:
+    """Build the TinyASR engine; a seam for the tests, one call per load."""
+    return asr_tinyasr.TinyASREngine(cfg, log)
 
 
 def gigaam_available(cfg: dict[str, Any]) -> bool:
@@ -141,6 +181,15 @@ def gigaam_available(cfg: dict[str, Any]) -> bool:
         return False
     model = gigaam_model(cfg)
     return bool(model) and _weights_on_disk(model)
+
+
+def tinyasr_available(cfg: dict[str, Any]) -> bool:
+    """Whether TinyASR can answer now without a download."""
+    ok, _reason = probe(TINYASR)
+    if not ok:
+        return False
+    model = tinyasr_model(cfg)
+    return bool(model) and _tinyasr_weights_on_disk(model)
 
 
 def whisper_installed(cfg: dict[str, Any]) -> bool:
@@ -167,6 +216,8 @@ def available(cfg: dict[str, Any]) -> list[str]:
         out.append(WHISPER)
     if gigaam_available(cfg):
         out.append(GIGAAM)
+    if tinyasr_available(cfg):
+        out.append(TINYASR)
     return out
 
 
@@ -178,6 +229,8 @@ def _model_installed(engine_id: str, model_id: str) -> bool:
     """
     if engine_id == GIGAAM:
         return _weights_on_disk(model_id)
+    if engine_id == TINYASR:
+        return _tinyasr_weights_on_disk(model_id)
     try:
         return bool(whisper_folder_ready(models_root(), model_id))
     except Exception:  # noqa: BLE001 - an unreadable folder is not installed
@@ -192,6 +245,13 @@ def _disk_size(engine_id: str, model_id: str) -> int | None:
         folder = model_files.gigaam_root(root)
         try:
             for name in model_files.weight_files(model_id):
+                total += os.path.getsize(os.path.join(folder, name))
+        except OSError:
+            return None
+    elif engine_id == TINYASR:
+        folder = model_files.tinyasr_root(root)
+        try:
+            for name in model_files.tinyasr_weight_files(model_id):
                 total += os.path.getsize(os.path.join(folder, name))
         except OSError:
             return None
@@ -220,7 +280,11 @@ def _folder_bytes(value: str) -> int | None:
 
 
 def _model_formats(engine_id: str) -> list[str]:
-    return list(GIGAAM_FORMATS if engine_id == GIGAAM else WHISPER_FORMATS)
+    if engine_id == GIGAAM:
+        return list(GIGAAM_FORMATS)
+    if engine_id == TINYASR:
+        return list(TINYASR_FORMATS)
+    return list(WHISPER_FORMATS)
 
 
 def _active_entry(engine_id: str, model_id: str) -> dict[str, Any]:
@@ -235,6 +299,10 @@ def _active_entry(engine_id: str, model_id: str) -> dict[str, Any]:
         size_bytes = _disk_size(engine_id, model_id) if installed else None
         languages = list(engine_catalog.gigaam_languages(
             model_files.canonical(model_id)))
+    elif engine_id == TINYASR:
+        installed = _tinyasr_weights_on_disk(model_id)
+        size_bytes = _disk_size(engine_id, model_id) if installed else None
+        languages = list(engine_catalog.tinyasr_languages(model_id))
     else:
         installed = True
         size_bytes = _folder_bytes(model_id)
@@ -302,6 +370,13 @@ def engine_entry(cfg: dict[str, Any], engine_id: str,
         else:
             label = "GigaAM"
         gigaam = True
+    elif wanted == TINYASR:
+        active = tinyasr_model(cfg)
+        model = f"tinyasr/{active}" if active else "tinyasr"
+        languages = list(tinyasr_languages(cfg))
+        label = (f"TinyASR ({'/'.join(lang.upper() for lang in languages)})"
+                 if languages else "TinyASR")
+        gigaam = False
     elif wanted == WHISPER:
         active = str(cfg.get("model") or "")
         model = active
@@ -310,7 +385,7 @@ def engine_entry(cfg: dict[str, Any], engine_id: str,
         gigaam = False
     else:
         raise EngineRefusal(400, "engine_unknown", wanted, "unknown",
-                            "engine must be whisper or gigaam")
+                            "engine must be whisper, gigaam or tinyasr")
     entry: dict[str, Any] = {
         "id": wanted,
         "label": label,
@@ -321,7 +396,7 @@ def engine_entry(cfg: dict[str, Any], engine_id: str,
         "formats": _model_formats(wanted),
         "word_timestamps": not gigaam,
         "prompt": not gigaam,
-        "temperature": not gigaam,
+        "temperature": wanted == WHISPER,
         "clip_timestamps": not gigaam,
         # Both engines take /jobs now: the queue names the engine
         # per job; the channel options above stay Whisper's own.
@@ -417,6 +492,14 @@ def _probe_refusal(reason: str) -> EngineRefusal:
                          "gigaam_not_installed", _probe_message(reason))
 
 
+def _tinyasr_probe_refusal(reason: str) -> EngineRefusal:
+    msg = ("tinyasr.dll is not available"
+           if reason == "engine.reason.tinyasr_dll_missing"
+           else "TinyASR is not available")
+    return EngineRefusal(409, "engine_unavailable", TINYASR,
+                         "tinyasr_not_installed", msg)
+
+
 def whisper_not_installed_refusal() -> EngineRefusal:
     """The one named answer for Whisper on an install without one.
 
@@ -489,9 +572,24 @@ class ApiEngines:
                 raise EngineRefusal(503, "engine_not_ready", WHISPER,
                                     "loading", "the model is loading")
             return WHISPER
+        if wanted == TINYASR:
+            ok, reason = probe(TINYASR)
+            if not ok:
+                raise _tinyasr_probe_refusal(reason)
+            model = active_model(TINYASR, self.cfg)
+            if not model:
+                raise EngineRefusal(
+                    409, "engine_unavailable", TINYASR, "checkpoint_missing",
+                    "no TinyASR model is chosen: pick one in Settings")
+            if not _tinyasr_weights_on_disk(model):
+                raise EngineRefusal(
+                    409, "engine_unavailable", TINYASR, "weights_missing",
+                    "TinyASR weights are not on disk: download a TinyASR "
+                    "model in Settings first")
+            return TINYASR
         if wanted != GIGAAM:
             raise EngineRefusal(400, "engine_unknown", wanted, "unknown",
-                                "engine must be whisper or gigaam")
+                                "engine must be whisper, gigaam or tinyasr")
         ok, reason = probe(GIGAAM)
         if not ok:
             raise _probe_refusal(reason)
@@ -550,7 +648,7 @@ class ApiEngines:
             return None
         if engine_id == WHISPER:
             return engine if _slot_matches(WHISPER, model_id, engine) else None
-        if _engine_model(engine) == f"{GIGAAM}/{model_id}":
+        if _engine_model(engine) == f"{engine_id}/{model_id}":
             return engine
         return None
 
@@ -594,34 +692,39 @@ class ApiEngines:
         """The fallback for a host without slots: build once, keep here."""
         if engine_id == WHISPER:
             return getattr(self.svc, "asr", None)
-        held = self._built.get(GIGAAM)
-        if held is not None and self._built_model.get(GIGAAM) == model_id:
+        held = self._built.get(engine_id)
+        if held is not None and self._built_model.get(engine_id) == model_id:
             return held
         with self._lock:
             active = getattr(self.svc, "dictation_asr", None)
-            if (_engine_model(active) == f"gigaam/{model_id}"
-                    and self._built_model.get(GIGAAM) != model_id):
-                self._built[GIGAAM] = active
-                self._built_model[GIGAAM] = model_id
+            if (_engine_model(active) == f"{engine_id}/{model_id}"
+                    and self._built_model.get(engine_id) != model_id):
+                self._built[engine_id] = active
+                self._built_model[engine_id] = model_id
                 return active
             try:
-                engine = build_gigaam(
-                    {**self.cfg, "gigaam_model": model_id}, self.log)
+                if engine_id == TINYASR:
+                    engine = build_tinyasr(
+                        {**self.cfg, "tinyasr_model": model_id}, self.log)
+                else:
+                    engine = build_gigaam(
+                        {**self.cfg, "gigaam_model": model_id}, self.log)
                 engine.load()
             except Exception as e:
-                self.log.exception("GigaAM API channel failed to load: %s", e)
+                self.log.exception("%s API channel failed to load: %s",
+                                   engine_id, e)
                 raise EngineRefusal(
-                    409, "engine_unavailable", GIGAAM, "load_failed",
-                    f"GigaAM failed to load: {e}") from e
-            self._built[GIGAAM] = engine
-            self._built_model[GIGAAM] = model_id
+                    409, "engine_unavailable", engine_id, "load_failed",
+                    f"{engine_id} failed to load: {e}") from e
+            self._built[engine_id] = engine
+            self._built_model[engine_id] = model_id
             return engine
 
     def transcribe(self, audio: Any, language: str | None = None) -> str:
         """Recognize one buffer on the active engine and its model."""
         wanted = self.check()
         engine = self.get()
-        if wanted == GIGAAM:
+        if wanted in (GIGAAM, TINYASR):
             return str(engine.transcribe(audio, verbose=False,
                                          language=language))
         return str(engine.transcribe(audio))
@@ -642,6 +745,6 @@ def _slot_matches(engine_id: str, model_id: str, engine: Any) -> bool:
     name = _engine_model(engine)
     if not name:
         return True
-    if engine_id == GIGAAM:
-        return name == f"{GIGAAM}/{model_id}"
+    if engine_id in (GIGAAM, TINYASR):
+        return name == f"{engine_id}/{model_id}"
     return name == model_id

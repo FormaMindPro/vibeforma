@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import asr
 import asr_gigaam
+import asr_tinyasr
 import config
 import engine_catalog
 import errors
@@ -124,12 +125,26 @@ def _model_bytes(entry: Any, root: str) -> int:
             with contextlib.suppress(OSError):
                 total += os.path.getsize(path)
         return total
+    if entry.engine == "tinyasr":
+        path = model_files.tinyasr_model_path(root, str(entry.id))
+        with contextlib.suppress(OSError):
+            total += os.path.getsize(path)
+        return total
     for dirpath, _dirnames, filenames in os.walk(
             model_files.whisper_dir(root, str(entry.id))):
         for name in filenames:
             with contextlib.suppress(OSError):
                 total += os.path.getsize(os.path.join(dirpath, name))
     return total
+
+
+def _engine_cfg_key(engine: str) -> str:
+    """Config key holding the active model id for one engine."""
+    if engine == engine_catalog.GIGAAM:
+        return "gigaam_model"
+    if engine == engine_catalog.TINYASR:
+        return "tinyasr_model"
+    return "model"
 
 
 class SettingsOps(ServiceHost):
@@ -332,6 +347,7 @@ class SettingsOps(ServiceHost):
             # The API no longer needs its own engine: keep it only when
             # dictation is the one holding it.
             self._drop_http_engine(engine_catalog.GIGAAM)
+            self._drop_http_engine(engine_catalog.TINYASR)
             publish_location(self.log, port=port, api="off", cfg=self.cfg,
                              pipe_started=self.pipe is not None)
             return
@@ -498,6 +514,19 @@ class SettingsOps(ServiceHost):
     def current_engine(self) -> str:
         return str(self.cfg.get("engine") or engine_catalog.DEFAULT_ENGINE)
 
+    def toggle_opencode(self) -> bool:
+        """Flip OpenCode post-processing from the tray in one click."""
+        enabled = not bool(self.cfg.get("opencode_enabled"))
+        self.cfg["opencode_enabled"] = enabled
+        save(self.cfg)
+        self.log.info("OpenCode post-processing %s via tray",
+                      "enabled" if enabled else "disabled")
+        if self.tray:
+            self.tray.notify(
+                self.tr("notify.opencode_on" if enabled else "notify.opencode_off")
+            )
+        return enabled
+
     def _external_asr_url(self) -> str:
         return str(self.cfg.get("external_asr_url") or "").strip()
 
@@ -530,6 +559,10 @@ class SettingsOps(ServiceHost):
                 # switch would silently take the package default and fetch
                 # it, so the engine reads unavailable until a model is picked.
                 ok, reason = False, "engine.gigaam_not_installed"
+            if (ok and item.id == engine_catalog.TINYASR
+                    and "tinyasr_model" in self.cfg
+                    and not str(self.cfg.get("tinyasr_model") or "").strip()):
+                ok, reason = False, "engine.tinyasr_not_installed"
             label = self.tr(item.label_key)
             if item.id == engine_catalog.WHISPER and ext_url and ok:
                 label += " \u2014 " + self._external_asr_label()
@@ -580,9 +613,17 @@ class SettingsOps(ServiceHost):
             # The GigaAM checkpoint was deleted: the load would
             # fall back to the package default and download it in disguise.
             ok, reason = False, "engine.gigaam_not_installed"
+        if (ok and name == engine_catalog.TINYASR
+                and "tinyasr_model" in self.cfg
+                and not str(self.cfg.get("tinyasr_model") or "").strip()):
+            ok, reason = False, "engine.tinyasr_not_installed"
+        model_for_lang = (
+            self.cfg.get("tinyasr_model")
+            if name == engine_catalog.TINYASR
+            else self.cfg.get("gigaam_model")
+        )
         if ok and not engine_catalog.supports_language(
-                name, self.cfg.get("language"),
-                self.cfg.get("gigaam_model")):
+                name, self.cfg.get("language"), model_for_lang):
             ok, reason = False, "engine.reason.language"
         if not ok:
             if self.tray:
@@ -603,8 +644,16 @@ class SettingsOps(ServiceHost):
                 self.dictation_asr = self.acquire(
                     engine_catalog.WHISPER, model)
                 if not bool(self.cfg.get("http_api")):
-                    # No channel needs GigaAM now: release its weights unless
-                    # dictation was the one holding them.
+                    # No channel needs GigaAM or TinyASR now: release their
+                    # weights unless dictation was the one holding them.
+                    self._drop_http_engine(engine_catalog.GIGAAM)
+                    self._drop_http_engine(engine_catalog.TINYASR)
+            elif name == engine_catalog.TINYASR:
+                model = str(self.cfg.get("tinyasr_model")
+                            or asr_tinyasr.DEFAULT_MODEL)
+                self.dictation_asr = self.acquire(engine_catalog.TINYASR,
+                                                  model)
+                if not bool(self.cfg.get("http_api")):
                     self._drop_http_engine(engine_catalog.GIGAAM)
             else:
                 model = str(self.cfg.get("gigaam_model")
@@ -614,6 +663,8 @@ class SettingsOps(ServiceHost):
                 # in memory.
                 self.dictation_asr = self.acquire(engine_catalog.GIGAAM,
                                                   model)
+                if not bool(self.cfg.get("http_api")):
+                    self._drop_http_engine(engine_catalog.TINYASR)
             self.cfg["engine"] = name
             save(self.cfg)
             self._set_state(STATE_IDLE)
@@ -712,6 +763,55 @@ class SettingsOps(ServiceHost):
         self._set_state(STATE_IDLE)
         if self.tray:
             self.tray.notify(self.tr("notify.gigaam_model_ok", name=name))
+
+    # -- TinyASR model pack -------------------------------------------------
+    def set_tinyasr_model(self, name: str) -> None:
+        """TinyASR model pack choice from settings/tray; runs in background."""
+        if self.state != STATE_IDLE:
+            if self.tray:
+                self.tray.notify(self.tr("notify.wait_cycle"))
+            return
+        threading.Thread(target=self._set_tinyasr_model_worker, args=(name,),
+                         daemon=True).start()
+
+    def _set_tinyasr_model_worker(self, name: str) -> None:
+        """One TinyASR pack swap through the engine slot; failure keeps old."""
+        engine = getattr(self, "dictation_asr", None)
+        if (self.current_engine() != engine_catalog.TINYASR
+                or engine is None or engine is self.asr):
+            if self.tray:
+                self.tray.notify(self.tr(
+                    "notify.tinyasr_model_unavailable",
+                    engine=self.tr("engine." + self.current_engine())))
+            return
+        if not model_files.tinyasr_weights_ready(name, config.MODELS_DIR):
+            self._publish_model_manager("switch", name, False,
+                                        "absent_switch")
+            if self.tray:
+                self.tray.notify(self.tr("model.absent_switch", name=name))
+            return
+        old = self.cfg.get("tinyasr_model")
+        self._set_state(STATE_LOADING)
+        loaded: Any = None
+        try:
+            loaded = self.acquire(engine_catalog.TINYASR, name)
+        except Exception as e:  # any failure keeps the old pack serving
+            self.log.exception("TinyASR model switch failed: %s", e)
+        if loaded is None:
+            if old is not None and self.cfg.get("tinyasr_model") != old:
+                self.cfg["tinyasr_model"] = old
+                save(self.cfg)
+            self._set_state(STATE_IDLE)
+            if self.tray:
+                self.tray.notify(self.tr("notify.tinyasr_model_failed",
+                                         name=name))
+            return
+        self.dictation_asr = loaded
+        self.cfg["tinyasr_model"] = name
+        save(self.cfg)
+        self._set_state(STATE_IDLE)
+        if self.tray:
+            self.tray.notify(self.tr("notify.tinyasr_model_ok", name=name))
 
     def switch_model(self, new_name: str, keep_old: bool,
                      progress: dict[str, Any]) -> None:
@@ -932,7 +1032,7 @@ class SettingsOps(ServiceHost):
         not dictating is written directly: its own switch refuses while the
         other engine runs dictation.
         """
-        key = "gigaam_model" if entry.engine == "gigaam" else "model"
+        key = _engine_cfg_key(str(entry.engine))
         if str(self.cfg.get(key) or "") == str(entry.id):
             return
         self.cfg[key] = entry.id
@@ -948,7 +1048,7 @@ class SettingsOps(ServiceHost):
         alone. An empty value makes the engine unavailable, so the deleted
         engine is neither offered by the window nor promised by the API.
         """
-        key = "gigaam_model" if entry.engine == "gigaam" else "model"
+        key = _engine_cfg_key(str(entry.engine))
         value = str(self.cfg.get(key) or "")
         if value not in (str(entry.id), str(entry.source)):
             return
@@ -980,8 +1080,11 @@ class SettingsOps(ServiceHost):
         jobs_active = getattr(self, "_jobs_active", None)
         if callable(jobs_active) and jobs_active():
             return {"ok": False, "code": "Busy", "freed": 0}
-        if self.current_engine() == engine_catalog.GIGAAM:
+        cur_eng = self.current_engine()
+        if cur_eng == engine_catalog.GIGAAM:
             active = {str(self.cfg.get("gigaam_model") or "")}
+        elif cur_eng == engine_catalog.TINYASR:
+            active = {str(self.cfg.get("tinyasr_model") or "")}
         else:
             active = {str(self.cfg.get("model") or "")}
         if entry.id in active or entry.source in active:

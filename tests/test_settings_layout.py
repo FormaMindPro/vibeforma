@@ -374,8 +374,8 @@ def test_the_model_tab_builds_live_with_two_pickers(tk_root, tmp_path,
            "model_folders": []}
     host = _model_tab_host(tk_root, cfg, tmp_path / "models", monkeypatch)
     try:
-        assert set(host.language_pickers) == {"whisper", "gigaam"}
-        for engine in ("whisper", "gigaam"):
+        assert set(host.language_pickers) == {"whisper", "gigaam", "tinyasr"}
+        for engine in ("whisper", "gigaam", "tinyasr"):
             menu = host.language_pickers[engine]["menu"]
             end = menu.index("end")
             labels = ([str(menu.entrycget(i, "label"))
