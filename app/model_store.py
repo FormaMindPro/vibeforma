@@ -304,12 +304,45 @@ def _download_tinyasr(
                        os.path.join(folder, final_name))
         if not model_files.tinyasr_weights_ready(entry.id, root):
             raise DownloadFailed(f"TinyASR {entry.id} landed incomplete")
+        _download_tinypar_optional(root, staging, entry, progress, cancel, counter)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
     shutil.rmtree(staging, ignore_errors=True)
     _tick(progress, phase="done", name=entry.id,
           done=counter["done"], total=counter["done"])
+
+
+def _download_tinypar_optional(
+    root: str,
+    staging: str,
+    entry: model_catalog.LanguageModel,
+    progress: dict[str, Any] | None,
+    cancel: threading.Event | None,
+    counter: dict[str, int],
+) -> None:
+    """Best-effort fetch of tinypar.tpar (~700 KB) for automatic paragraphs."""
+    para_target = model_files.tinyasr_para_path(root)
+    if os.path.isfile(para_target) and os.path.getsize(para_target) > 0:
+        return
+    gz_path = os.path.join(staging, model_files.TINYASR_PARA_FILE + ".gz")
+    out_path = os.path.join(staging, model_files.TINYASR_PARA_FILE)
+    try:
+        _check_cancel(entry.id, cancel)
+        _stream(model_files.tinyasr_para_url(), gz_path,
+                entry, progress, cancel, counter)
+        with gzip.open(gz_path, "rb") as src, open(out_path, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        if os.path.getsize(out_path) > 0:
+            os.replace(out_path, para_target)
+    except DownloadCancelled:
+        raise
+    except Exception:  # noqa: BLE001 - optional paragraph model never blocks ASR
+        return
+    finally:
+        for p in (gz_path, out_path):
+            with contextlib.suppress(OSError):
+                os.remove(p)
 
 
 def _stream(

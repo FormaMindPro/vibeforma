@@ -39,7 +39,7 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 <p align="center">
   <sub>Press <code>Ctrl+Alt+Space</code> in any app, speak, pause — clean text appears where your cursor is.<br>
-  <a href="https://vibeforma.pro"><strong>Explore vibeforma.pro →</strong></a> &nbsp;·&nbsp; <a href="#whats-new-in-v075"><strong>What's new in v0.7.5 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-vs-hex-anomalycohex--and-alternatives"><strong>Compare with Hex →</strong></a></sub>
+  <a href="https://vibeforma.pro"><strong>Explore vibeforma.pro →</strong></a> &nbsp;·&nbsp; <a href="#whats-new-in-v076"><strong>What's new in v0.7.6 →</strong></a> &nbsp;·&nbsp; <a href="#vibeforma-vs-hex-anomalycohex--and-alternatives"><strong>Compare with Hex →</strong></a></sub>
 </p>
 
 ---
@@ -54,10 +54,12 @@ irm https://github.com/FormaMindPro/vibeforma/releases/latest/download/install.p
 
 ---
 
-## What's new in v0.7.5
+## What's new in v0.7.6
 
-- **TinyASR (Telegram) — ultra-fast third local engine.** Adds quantized INT4 Zipformer models (`en-ru-uk` is just 31.9 MiB) powered by a standalone native `tinyasr.dll` with zero Python dependencies (no PyTorch or GPU needed). Loads in ~0.15 s and decodes up to ~100× realtime on CPU with punctuation, capitalization, word timestamps, streaming partials, hotwords context biasing, file mode, and a pinned `/tinyasr/v1` HTTP endpoint.
-- **One-click OpenCode toggle in the tray.** Enable or disable OpenCode post-processing straight from the system tray menu whenever you want instant raw speed vs. LLM cleanup.
+- **Meet TinyASR (Telegram) — your new instant local engine.** Speak, let go of the hotkey, and watch clean, punctuated text land at your cursor in **~0.10 s** — no GPU, no PyTorch, no gigabyte downloads. The `en-ru-uk` pack weighs just **31.9 MiB**, wakes up in **0.15 s**, runs up to **~100× realtime on a regular CPU**, and even handles mixed Russian + English speech smoothly.
+- **Automatic paragraphs for long thoughts (`tinypar`).** Long dictations and file transcriptions now split naturally into readable paragraphs using TinyASR's tiny 700 KB paragraph model — downloaded automatically right next to the voice pack.
+- **One-click OpenCode switch in the tray.** Want instant raw speed for quick messages, or polished LLM cleanup for emails and specs? Toggle **OpenCode post-processing** straight from the system tray without digging into Settings.
+- **Built-in `?` help right next to TinyASR.** One click opens the TinyASR guide and pack reference on [vibeforma.pro/models/#tinyasr](https://vibeforma.pro/models/#tinyasr).
 
 ### Earlier in v0.7.4
 

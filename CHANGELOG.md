@@ -1,3 +1,13 @@
+## 0.7.6 — 2026-12-29
+
+### Added
+- **Direct online help `?` link for TinyASR (`app/help_links.py`, `app/settings_window.py`).**
+  Clicking `?` next to TinyASR in Settings now opens `vibeforma.pro/models/#tinyasr` (or `/ru/models/#tinyasr`) directly.
+- **Automatic paragraph breaks via `tinypar` (`app/model_files.py`, `app/model_store.py`, `app/asr_tinyasr.py`).**
+  TinyASR model downloads now fetch the tiny ~700 KB `tinypar.tpar` model alongside `silero_vad.onnx`, automatically splitting long dictations and file transcriptions (>300 chars) into clean, readable paragraphs.
+- **One-click OpenCode post-processing toggle in the system tray (`app/tray.py`, `app/vibeforma/settings_ops.py`).**
+  Keep raw instant dictation speed (~0.10 s) when you want it, or flip OpenCode LLM cleanup on/off right from the tray without opening Settings.
+
 ## 0.7.5 — 2026-12-29
 
 ### Added

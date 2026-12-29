@@ -146,10 +146,17 @@ class TinyASREngine:
 
     def _load_model(self, model_id: str) -> tinyasr_ffi.TinyASRModels:
         asr_path, vad_path = self._ensure_weights(model_id)
+        para_candidate = model_files.tinyasr_para_path(self._models_root())
+        para_path = (
+            para_candidate
+            if os.path.isfile(para_candidate) and os.path.getsize(para_candidate) > 0
+            else None
+        )
         return tinyasr_ffi.TinyASRModels(
             asr_path,
             vad_path,
             threads=self._threads(),
+            para_path=para_path,
         )
 
     def load(self) -> None:

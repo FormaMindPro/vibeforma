@@ -31,6 +31,7 @@ DUAL_CHECKPOINTS = ("v4_rnnt", "multilingual_v2_rnnt")
 GIGAAM_DIR_NAME = "gigaam"
 TINYASR_DIR_NAME = "tinyasr"
 TINYASR_VAD_FILE = "silero_vad.onnx"
+TINYASR_PARA_FILE = "tinypar.tpar"
 TINYASR_URL_DIR = (
     "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
 )
@@ -110,6 +111,11 @@ def tinyasr_vad_path(root: str | os.PathLike[str]) -> str:
     return os.path.join(tinyasr_root(root), TINYASR_VAD_FILE)
 
 
+def tinyasr_para_path(root: str | os.PathLike[str]) -> str:
+    """The optional TinyPar (.tpar) paragraph splitter path for TinyASR."""
+    return os.path.join(tinyasr_root(root), TINYASR_PARA_FILE)
+
+
 def tinyasr_weight_files(model_id: str) -> tuple[str, ...]:
     """Files required on disk for a TinyASR model to be usable."""
     return (str(model_id).strip() + ".tzf", TINYASR_VAD_FILE)
@@ -123,6 +129,11 @@ def tinyasr_model_url(model_id: str) -> str:
 def tinyasr_vad_url() -> str:
     """The gzipped Silero VAD ONNX URL shared by TinyASR models."""
     return f"{TINYASR_URL_DIR}/{TINYASR_VAD_FILE}.gz"
+
+
+def tinyasr_para_url() -> str:
+    """The gzipped TinyPar paragraph model URL (~700 KB)."""
+    return f"{TINYASR_URL_DIR}/{TINYASR_PARA_FILE}.gz"
 
 
 def tinyasr_weights_ready(model_id: str, root: str | os.PathLike[str]) -> bool:

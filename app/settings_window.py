@@ -2411,7 +2411,7 @@ class SettingsWindow:
 
     def _build_tinyasr_block(self, f):
         """TinyASR's active pack: its name, state and availability."""
-        self._head(f, self.tr("settings.tinyasr_g"), help_key="model_manager")
+        self._head(f, self.tr("settings.tinyasr_g"), help_key="model_tinyasr")
         self._tinyasr_by_name = {
             self.tr("tinyasr.model." + name): name
             for name in self._tinyasr_model_ids()

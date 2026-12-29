@@ -54,6 +54,7 @@ HELP_ROUTES: dict[str, str] = {
     "model_others": "models/#others",
     "model_local": "models/#local",
     "model_gigaam": "models/#gigaam",
+    "model_tinyasr": "models/#tinyasr",
     "model_updates": "models/#updates",
     # Dictionary & profiles tab
     "dictionary": "dictionary/#terms",
